@@ -4,8 +4,10 @@
 
 One Caddy container fronts every application on
 [vserver](../servers/vserver.md). It holds `:80` and `:443`, gets and renews
-every certificate, and reaches each application by name on the `web` network.
-Install it once; then each application is one file here and a reload.
+every certificate, and reaches each application by name on that
+application's own network, which nothing else joins (*One network per
+application*). Install it once; then each application is a network, one file
+here, and a reload.
 
 Run every command from a checkout of this repository.
 
@@ -32,6 +34,41 @@ ssh andygeiss@vserver 'cd /opt/caddy && docker compose up -d && docker compose l
 volume so it outlives the container; never put it under a path a deploy
 overwrites.
 
+## One network per application
+
+Zero trust between applications, since 2026-12-01: every application sits on
+a Docker network of its own, named after it, and the proxy is the only other
+container on it. So no application reaches another's port, and whatever an
+application receives came through the proxy, which overwrites
+`X-Forwarded-For` — an application may trust the header because nothing else
+can send it one. An application that never calls out gets an `--internal`
+network, with no route off the host at all. The proxy joins every network,
+and reaches the internet (for ACME) by `web`.
+
+```sh
+ssh andygeiss@vserver 'docker network create --internal www && docker network connect www caddy-caddy-1'
+ssh andygeiss@vserver 'docker inspect caddy-caddy-1 -f "{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}} {{end}}"'
+```
+
+`connect` joins the running proxy without a restart; the network also goes
+into `compose.yaml` here, so the next `up` keeps it ([new-app.md](new-app.md),
+step 6). Today: `relay` (calls Anthropic), `www` (internal), and `web`, which
+the proxy uses to reach out and where `game` still sits until it moves to its
+own.
+
+Why not one network per product, or per customer: two applications of one
+product are still two blast radii. The relay holds API keys; the landing page
+holds none, and has no business reaching the relay except through the proxy,
+as everyone else does.
+
+**Scaling.** The shape holds up to many applications and many users on one
+host: one proxy, one network per application. It does not need more Caddy
+containers for load; Caddy and a Go application each hold thousands of slow
+connections, and only one process can bind `:443` anyway. When one host is
+not enough, the next step is a second host, each with this same shape, and
+DNS (or a load balancer in front) choosing between them, never two proxies on
+one host. Before that: a bigger host.
+
 ## Add a site
 
 Do this once per application, from [new-app.md](new-app.md). The A record MUST
@@ -44,7 +81,7 @@ ssh andygeiss@vserver 'cd /opt/caddy \
     && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile'
 ```
 
-`todo` is the application's alias on the `web` network — the same name as
+`todo` is the application's alias on its own network — the same name as
 `/opt/todo` and `name:` in its `compose.yaml`. Nothing else in `/opt/caddy`
 changes: the policy every site shares (compression, the upstream port) is the
 `site` snippet in `Caddyfile`, and the file you just wrote only names a domain
@@ -69,8 +106,9 @@ Check:
 curl -sI https://todo.example.com | head -1     # 200, and a real certificate
 ```
 
-A `502` means Caddy is fine and the upstream is not: the application is not on
-`web`, or its alias is not the name in the site file.
+A `502` means Caddy is fine and the upstream is not: the application, or the
+proxy, is not on the application's network, or its alias is not the name in
+the site file.
 
 ## A site for a tunnelled service
 
@@ -137,7 +175,7 @@ open".
 A page that is one HTML file and nothing else has no Go binary to build, so it
 does not use the template. It runs its own small stack instead: a Caddy
 container on the proxy's pinned image, serving the file on `:8080` under the
-page's alias on `web`. The proxy then treats it like any application, and the
+page's alias on its own network. The proxy then treats it like any application, and the
 site file is the ordinary one:
 
 ```sh
@@ -225,7 +263,7 @@ saves by renaming, leaves the container reading the old one.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `502` on one site | The upstream is unreachable: the app is not on `web`, or the alias in the site file is not the alias in the app's `compose.yaml` | `docker network inspect web` lists who is on it and under which names |
+| `502` on one site | The upstream is unreachable: the app or the proxy is not on the app's network, or the alias in the site file is not the alias in the app's `compose.yaml` | `docker network inspect <app>` lists who is on it and under which names: the proxy and the app, nothing else |
 | `502` on a tunnelled site | The house machine's `ssh -R` is gone: the Mac Studio is off or nobody is logged in, or the house's WireGuard tunnel is down and took the `ssh -R` with it. A minute at 04:00 is the server rebooting ([vserver.md](../servers/vserver.md), "Tunnels from the house") | `ss -lntp \| grep 18000` on the server says whether the tunnel is still bound, and `wg show wg0`, as root, whether the house is connected; `make omlx-tunnel` on the Studio opens it again |
 | `403` on a house-only site | The request did not come out of wg0 from the house's end. Away from `KNOPPERS`, that is the point. On `KNOPPERS`, the usual cause is Safari with iCloud Private Relay, which sends the request through Apple's relays. Rarer: the gateway's route, or its kill switch, let the device out by the house's own line | `ipconfig getifaddr en0` prints `192.168.69.…` on `KNOPPERS`. Safari's Web Inspector shows `(Proxy)` after the address when the relay carried the request: "Add a site" says how to turn it off for `KNOPPERS`. From anywhere else, an SSH tunnel to the upstream's loopback port is the way in |
 | `401` on a tunnelled site, with a key you know is good | The client is not sending `Authorization: Bearer <key>` — the proxy turns away anything that is not a bearer token, before the service sees it | `curl -v` shows the header the client actually sent; the scheme may be any case, but the token MUST follow it |

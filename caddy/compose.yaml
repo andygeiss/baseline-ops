@@ -1,10 +1,11 @@
 # The one proxy on the server. It lives at /opt/caddy/ and is the only stack
-# that publishes a port: every application sits behind it on the `web`
-# network, with no ports: block of its own. runbooks/caddy.md puts it there.
+# that publishes a port: every application sits behind it, with no ports:
+# block of its own, on a network of its own, named after it, that the proxy
+# alone shares (runbooks/caddy.md, "One network per application"). No
+# application reaches another. runbooks/caddy.md puts it there.
 #
 # This file is not a template. Applications copy templates/; this directory is
 # the server's own stack, deployed from this repository.
-
 name: caddy
 
 services:
@@ -20,7 +21,7 @@ services:
       - ./sites:/etc/caddy/sites:ro   # one file per application; new-app.md writes it
       - caddy_data:/data        # certificates + the ACME account: MUST outlive the container
       - caddy_config:/config
-    networks: [web]             # where the applications are — see vserver.md
+    networks: [web, relay, www] # one per application; the proxy alone joins them all
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE] # the one capability needed to bind 80 and 443
     security_opt: [no-new-privileges:true]
@@ -30,7 +31,11 @@ services:
 
 networks:
   web:
-    external: true              # created once, by hand: docker network create web
+    external: true              # the proxy's way out (ACME), and the apps not yet on their own: game
+  relay:
+    external: true              # docker network create relay — it calls out, to Anthropic
+  www:
+    external: true              # docker network create --internal www — it calls nothing
 
 volumes:
   caddy_config:

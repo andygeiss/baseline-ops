@@ -1,13 +1,15 @@
 # Copied from baseline-ops/templates/compose.yaml. It lives at /opt/<app>/ on
 # the server, next to .env (what runs) and site.env (this machine's settings).
 #
-# Per app, change exactly two things, and to the same value — the repository
-# name: `name:` and the alias under `networks:`. The image takes its name from
-# `name:` by itself, so it is not a third. Every other line is a rule — see
-# runbooks/new-app.md for what each one stops.
+# Per app, change exactly three things, and to the same value — the repository
+# name: `name:`, the alias under `networks:`, and the network's `name:` at the
+# bottom. The image takes its name from `name:` by itself. Every other line is
+# a rule — see runbooks/new-app.md for what each one stops.
 #
 # There is no proxy here. One Caddy for the whole server runs from /opt/caddy
-# and reaches this stack by its alias on the `web` network — runbooks/caddy.md.
+# and reaches this stack by its alias on the app's own network, which nothing
+# but the proxy joins: no other application can reach this one, nor this one
+# another (runbooks/caddy.md, "One network per application").
 
 name: app
 
@@ -22,7 +24,7 @@ services:
     pull_policy: never          # built right here; never reach for a registry
     restart: unless-stopped
     stop_grace_period: 15s      # longer than the app's ~10 s shutdown deadline
-    expose: ["8080"]            # no ports: — only Caddy, on the web network, can reach it
+    expose: ["8080"]            # no ports: — only Caddy, on this app's network, can reach it
     environment:                # how it is operated; the image owns HOST, PORT, DATABASE_URL
       ENV: prod
       LOG_LEVEL: info
@@ -42,7 +44,7 @@ services:
     security_opt: [no-new-privileges:true]
     mem_limit: 512m
     networks:
-      web:
+      proxy:
         aliases: [app]          # MUST be the repository name: every project's service is called "app"
     logging:
       driver: json-file
@@ -53,8 +55,9 @@ secrets:
     file: ./secrets/smtp-key
 
 networks:
-  web:
-    external: true              # the proxy's network; docker network create web, once — runbooks/caddy.md
+  proxy:
+    name: app                   # MUST be the repository name: the app's own network
+    external: true              # created once, with --internal unless the app calls out — runbooks/new-app.md
 
 volumes:
   data:

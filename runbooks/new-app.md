@@ -23,8 +23,9 @@ cp ~/workspace/baseline-ops/templates/compose.yaml  ./compose.yaml
 cp ~/workspace/baseline-ops/templates/dockerignore  ./.dockerignore
 ```
 
-Edit two lines in `compose.yaml`, to the same value — the repository name:
-`name:`, and the alias under `networks: web:`. Commit all three. They describe
+Edit three lines in `compose.yaml`, to the same value — the repository name:
+`name:`, the alias under `networks: proxy:`, and the network's `name:` at the
+bottom. Commit all three files. They describe
 the *server*, not your laptop — local development stays `make run` over plain
 HTTP.
 
@@ -84,14 +85,34 @@ block and the credentials it needs.
 Whichever answer you pick, rehearse the restore before launch, not during the
 incident.
 
-## 6. Register the site with the proxy
+## 6. Give the application its own network
+
+Zero trust between applications: each has a network of its own, which only
+the proxy joins with it, so no application reaches another
+([caddy.md](caddy.md), "One network per application").
+
+```sh
+ssh andygeiss@vserver 'docker network create --internal <app>'   # an app that calls nothing outside
+ssh andygeiss@vserver 'docker network create <app>'              # an app that calls out (an API, SMTP)
+ssh andygeiss@vserver 'docker network connect <app> caddy-caddy-1'
+```
+
+`--internal` gives the network no route out: the application can answer the
+proxy and nothing else, so code that should never call out cannot. Leave it
+off only for an application that must, and say which service in a comment in
+the proxy's `compose.yaml`. Then add the network there too, in `networks:`
+on the service and as `external: true` below, commit it in this repository,
+and copy the file to `/opt/caddy/` — the `connect` above already joined the
+running proxy, so nothing restarts.
+
+## 7. Register the site with the proxy
 
 [caddy.md](caddy.md), "Add a site": one four-line file in `/opt/caddy/sites/`,
 naming the domain and the alias from step 1, then a reload. The proxy asks
 Let's Encrypt for the certificate right away — the reason step 2 comes first —
 and answers `502` until the application is up, which is next.
 
-## 7. Deploy, then verify TLS
+## 8. Deploy, then verify TLS
 
 Run [deploy.md](deploy.md). Then check the things that only exist in production:
 
@@ -99,13 +120,16 @@ Run [deploy.md](deploy.md). Then check the things that only exist in production:
 curl -sI https://example.com | head -1                 # 200, and a real certificate
 curl -sI http://example.com | head -2                  # 308 to https
 ssh andygeiss@vserver 'cd /opt/<app> && docker compose ps' # app healthy
-ssh andygeiss@vserver 'docker network inspect web -f "{{range .Containers}}{{.Name}} {{end}}"'   # the proxy and this app, both there
+ssh andygeiss@vserver 'docker network inspect <app> -f "{{range .Containers}}{{.Name}} {{end}}"'   # the proxy and this app, nothing else
 ```
 
 ## What the shape rules out
 
-One proxy, one network, no public port on any application — that is the only
-sanctioned multi-app shape. Two Caddies on one host, a host-installed Caddy in
+One proxy, one network per application that only the proxy shares, no public
+port on any application — that is the only sanctioned multi-app shape. A
+shared network for several applications is no: one compromised application
+could then reach every other one's port, and set any `X-Forwarded-For` it
+liked on the way. Two Caddies on one host, a host-installed Caddy in
 front of a containerised one, or applications publishing loopback ports for a
 proxy to find: all no. Only one process can hold `:443`, and the one that does
 is in `/opt/caddy`.

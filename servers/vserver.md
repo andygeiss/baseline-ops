@@ -496,20 +496,25 @@ of its settings decide whether anything goes round the tunnel:
   switch keeps ssh out as well, and the oMLX tunnel with it: mend the tunnel
   from the house's other WLAN.
 
-## The `web` network
+## One network per application
 
-One Docker network, `web`, created once by hand. The proxy is on it, and so is
-every application, each under an alias equal to its repository name — the name
-the proxy's site file uses in `reverse_proxy todo:8080`. An application on
-`web` needs no `ports:` block; the proxy reaches it by name, and the internet
-cannot.
+Every application has a Docker network of its own, named after its
+repository, and the proxy is the only other container on it
+([caddy.md](../runbooks/caddy.md), "One network per application"). The proxy
+reaches the application there under an alias equal to that name — the name
+its site file uses in `reverse_proxy todo:8080`. The application needs no
+`ports:` block; the proxy reaches it by name, the internet cannot, and since
+2026-12-01 no other application can either. An application that never calls
+out gets an `--internal` network, with no route off the host.
 
-**Every container on `web` can reach every other on `:8080`.** The deployment
-contract says the app trusts `X-Forwarded-*` "because nothing else can reach
-it"; on this host that means nothing *outside the host*. One person's own
-applications share the network, and that is the whole reason a container that
-is not one of them — a third party's image, a tool someone tries out — MUST
-NOT join `web`. It gets its own network, or it does not run here.
+So the deployment contract's "the app trusts `X-Forwarded-*` because nothing
+else can reach it" holds inside the host too: nothing but the proxy can send
+the application a request. A container that is not one of the owner's — a
+third party's image, a tool someone tries out — gets a network of its own like
+any other, and never one an application is on.
+
+`web` stays as the proxy's way out to the internet (ACME), and holds `game`
+until it moves to a network of its own.
 
 ## Directory layout
 
