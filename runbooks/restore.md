@@ -1,6 +1,6 @@
 # Runbook: Backups and getting the data back
 
-**Last verified: 2026-08-15.** "Get the server's own state back": 2026-10-27, rehearsed.
+**Last verified: 2026-12-02.** Both rehearsals below ran that day, from a fresh `make backup`; the Litestream sections have no application to run on yet.
 
 The database is one file in a volume on one machine, and so is every snapshot
 written beside it. This runbook covers the two things that follow from that:
@@ -177,7 +177,10 @@ rm -rf /tmp/restore-check
 Write down the date here when you have. **Rehearsed 2026-10-27**, from
 `vserver-20261027T193322Z.tgz`, the first archive `make backup` kept: the three
 site files named their domains, `wg0.key` was 45 bytes, and `game` has no
-secrets.
+secrets. **Rehearsed again 2026-12-02**, from `vserver-20261202T081054Z.tgz`:
+four site files, `relay`'s added; one 106-byte secret; `wg0.key` 45 bytes.
+The newest archive before it was from 2026-10-31: `make backup-daily` had
+never been installed on this Mac, so only runs by hand had counted.
 
 ### Restore for real
 
@@ -212,15 +215,23 @@ f=$(ls -1t ~/Backups/vserver/vserver-*.tgz | head -n 1)
 mkdir /tmp/restore-check && tar -xzf "$f" -C /tmp/restore-check data
 ls -lR /tmp/restore-check/data
 for db in /tmp/restore-check/data/*/*.db; do
-	[ -s "$db" ] && echo "$db: $(sqlite3 "file:$db?mode=ro" 'PRAGMA integrity_check')"
+	[ -s "$db" ] && echo "$db: $(sqlite3 "file:$db?immutable=1" 'PRAGMA integrity_check')"
 done
 rm -rf /tmp/restore-check
 ```
 
+`immutable=1`, not `mode=ro`: the copy is cold, so a database in WAL mode
+comes without its `-shm` file, and SQLite will not open it read-only without
+one. Nothing writes the scratch copy, which is what `immutable` promises.
+
 Then open a file, or a row, you know is there. Write down the date here when
 you have. **Rehearsed 2026-10-27** for `game`: its volume holds one file,
 `rungs.json`, and no database — the template's read-only root leaves it nowhere
-else to write.
+else to write. **Rehearsed again 2026-12-02**, from
+`vserver-20261202T081054Z.tgz`: `relay`'s `app.db`, in WAL mode, answered
+`ok` and held its pilot with the limit its newest migration adds; `www` keeps
+an empty volume; `game` as before. The first try used `mode=ro`, which could
+not open the WAL database, hence the line above.
 
 ### Restore for real
 
