@@ -1,6 +1,6 @@
 # Runbook: Deploy a release
 
-**Last verified: 2026-09-28**
+**Last verified: 2026-12-02.** `relay` v0.5.0 went out by the script, top to bottom, with a migration.
 
 Ship a tagged version of an application to [vserver](../servers/vserver.md), or
 put an older one back. The server builds what it runs; nothing here needs Docker

@@ -13,7 +13,7 @@ and in the baseline when it changes the code:
 | "Does the app log to stdout, and on which port does `/healthz` live?" | baseline |
 | "Which proxy terminates TLS, and where do its certificates live?" | here |
 
-- **Last verified:** 2026-08-27
+- **Last verified:** 2026-12-02
 - **Servers:** one — `vserver`. Everything here is written for it.
 - **Format:** Markdown, plus the templates every application copies, one
   script the server runs, and the sandbox Claude Code runs in on the Mac. No

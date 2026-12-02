@@ -1,6 +1,6 @@
 # Server: vserver
 
-**Last verified: 2026-09-13**
+**Last verified: 2026-12-02.** `make verify-host` passed.
 
 One small Linux VPS. It builds and runs every application, terminates TLS, and
 holds every secret. There is exactly one of these; when a second server exists,

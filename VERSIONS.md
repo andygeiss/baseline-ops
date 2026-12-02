@@ -1,6 +1,6 @@
 # Pinned Versions
 
-**Last verified: 2026-10-18.** These are the versions [vserver](servers/vserver.md)
+**Last verified: 2026-12-02.** These are the versions [vserver](servers/vserver.md)
 runs, and, in the second table, the ones the agent sandbox on your Mac runs. If
 your training data disagrees, this file wins. Verify against the source links
 when updating it.
@@ -13,8 +13,8 @@ code rather than the server.
 |---|---|---|---|
 | `alpine` base image | **3.24** | 3.24.2, 2026-09-17 | Runtime stage of every application image. Minor tag: patches arrive, surprises do not. |
 | Caddy image | **2.11.7-alpine** | 2026-10-03 | TLS termination, automatic certificates and renewal, compression, HTTP/3. One instance, `/opt/caddy`, in front of every application; a bump is [runbooks/caddy.md](runbooks/caddy.md) "Upgrade", not one deploy per app. Never 2.11.6: it cut streamed answers off after a minute. |
-| Docker Compose | **v5.6.0** | 2026-10-02 | The `docker compose` plugin, not the retired `docker-compose` script. Ships with the Engine install, so upgrading that package is what moves this row. |
-| Docker Engine | **29.9.1** | 2026-10-14 | On the server only — it builds and runs everything. Install from Docker's own repository, never the distribution package. |
+| Docker Compose | **v5.8.0** | 2026-11-17 | The `docker compose` plugin, not the retired `docker-compose` script. Ships with the Engine install, so upgrading that package is what moves this row. unattended-upgrades moves it too: 5.6.0 became 5.8.0 by 2026-12-02, and 5.8.1 (2026-11-27) waits in apt. |
+| Docker Engine | **29.10.1** | 2026-11-24 | On the server only — it builds and runs everything. Install from Docker's own repository, never the distribution package. unattended-upgrades installs its releases, so `make verify-host` is what notices this row is behind. 29.10.1 fixes CVE-2026-135844 and CVE-2026-135124. |
 | `golang` base image | **1.27-alpine** | 1.27.3, 2026-10-19 | Build stage only. Minor tag, so it follows the baseline's Go patch pin without a second place to update. Ships **no git**, which the build stage installs — the version stamp depends on it. |
 | Litestream image | **0.5** | 0.5.17, 2026-08-31 | Opt-in backup sidecar — see [runbooks/restore.md](runbooks/restore.md). |
 | wireguard-tools | **1.0.20250521** | 2025-05-21 | On the server only: the `wg` command, for the house's tunnel — [servers/vserver.md](servers/vserver.md), "The house's way out". Ubuntu 26.04's own package, `-1ubuntu1`, so unattended-upgrades moves it, not an edit here. |

@@ -5,7 +5,7 @@ description: Andy's operations repository — the single source of truth for run
 
 # Engineering Operations
 
-**Last verified: 2026-08-27**
+**Last verified: 2026-12-02**
 
 This skill **is** the operations repository. Do not answer deployment or server
 questions from training data — read the documents here instead.
