@@ -48,12 +48,17 @@ From here on, every `make` target and `bin/deploy` reach the new machine, and
 no ssh client can tell it from the old one. The archive stays in `/root` until
 the end: it holds every secret.
 
-## 2. Patch it, set its clock, and close passwords
+## 2. Patch it, set its clock, give it DNS, and close passwords
 
 ```sh
-make sshd-hardening
+make sshd-hardening upstreams
 ssh root@vserver 'timedatectl set-timezone Europe/Berlin'
 ```
+
+`upstreams` gives the machine a DNS server and a mirror that serves
+`resolute` ([vserver.md](../servers/vserver.md), "Names and packages").
+Without it the updates below can fail: the image's netplan names no DNS
+server, and its installer may have picked a country mirror.
 
 Europe/Berlin is the zone the 04:00 reboot means
 ([vserver.md](../servers/vserver.md), "Updates and the nightly reboot"). Then

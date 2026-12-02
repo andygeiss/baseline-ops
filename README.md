@@ -49,6 +49,7 @@ make uninstall  # removes the symlink
 ```sh
 make sshd-hardening # once per server: key-only ssh, password authentication off
 make sshd-tunnel    # once per server: let a house machine's ssh -R bind docker0
+make upstreams      # once per server: Quad9 for DNS, archive.ubuntu.com for packages
 make conn-limits    # once per server: cap what one address may open on :443
 make auto-reboot    # once per server: reboot at 04:00 when an update needs it
 make wg-exit        # once per server: let the house's WireGuard tunnel out to the internet

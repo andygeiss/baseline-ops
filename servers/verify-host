@@ -63,6 +63,13 @@ check "wg-exit: the house's NAT" sh -c 'iptables -t nat -S POSTROUTING | grep -q
 check "wg-exit: the MSS clamp" sh -c 'iptables -t mangle -S FORWARD | grep -q TCPMSS'
 check "wg0 has a peer" sh -c 'wg show wg0 peers | grep -q .'
 
+# Names and packages.
+check "resolved: Quad9 from 10-upstream.conf" \
+	grep -qx "DNS=9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9" /etc/systemd/resolved.conf.d/10-upstream.conf
+check "the host resolves a name" getent hosts archive.ubuntu.com
+check "apt: no country mirror" \
+	sh -c '! grep -qE "^URIs:.*//[a-z]{2}\.archive\.ubuntu\.com" /etc/apt/sources.list.d/ubuntu.sources'
+
 # Updates and the nightly reboot.
 check "unattended-upgrades runs daily" sh -c 'apt-config dump | grep -qx "APT::Periodic::Unattended-Upgrade \"1\";"'
 check "auto-reboot at 04:00" sh -c 'apt-config dump | grep -qx "Unattended-Upgrade::Automatic-Reboot \"true\";" &&

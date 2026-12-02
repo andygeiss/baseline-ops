@@ -1,7 +1,7 @@
 # Repository tooling. This repo has no code to build; `install` and `uninstall`
 # wire it into the current user's Claude Code as a personal skill, and the
 # rest set up or check a machine rather than build anything: `sshd-hardening`,
-# `sshd-tunnel`, `conn-limits`, `auto-reboot`, `wg-exit`, `wg-house`,
+# `sshd-tunnel`, `upstreams`, `conn-limits`, `auto-reboot`, `wg-exit`, `wg-house`,
 # `health-check` and `verify-host` on the server, `omlx-tunnel` on the house
 # machine, `backup`, `backup-daily` and `claude-sandbox` on the Mac you work on —
 # each a line that must be typed exactly, so it is not typed. `install` is the
@@ -14,7 +14,7 @@ SKILL_DIR = $(HOME)/.claude/skills/engineering-operations
 # make sshd-tunnel ROOT=root@other-host
 ROOT = root@vserver
 
-.PHONY: auto-reboot backup backup-daily backup-daily-stop claude-sandbox conn-limits health-check install omlx-tunnel omlx-tunnel-stop sshd-hardening sshd-tunnel uninstall verify-host wg-exit wg-house
+.PHONY: auto-reboot backup backup-daily backup-daily-stop claude-sandbox conn-limits health-check install omlx-tunnel omlx-tunnel-stop sshd-hardening sshd-tunnel uninstall upstreams verify-host wg-exit wg-house
 
 # Symlink, not copy: the repo stays the single source of truth and
 # `git pull` is the update mechanism. Neither target ever removes anything
@@ -64,6 +64,19 @@ conn-limits:
 	ssh $(ROOT) 'chmod 0755 /usr/local/sbin/conn-limits && sh -n /usr/local/sbin/conn-limits'
 	ssh $(ROOT) 'printf "%s\n" "[Unit]" "Description=Per-address connection limits on :443" "After=docker.service" "Requires=docker.service" "" "[Service]" "Type=oneshot" "RemainAfterExit=yes" "ExecStart=/usr/local/sbin/conn-limits" "" "[Install]" "WantedBy=multi-user.target" > /etc/systemd/system/conn-limits.service'
 	ssh $(ROOT) 'systemctl daemon-reload && systemctl enable --now conn-limits && iptables -S DOCKER-USER && ip6tables -S DOCKER-USER'
+
+# Where the host gets names and packages (servers/vserver.md, "Names and
+# packages"). The netplan file cloud-init writes names no DNS server, so
+# systemd-resolved gets Quad9 from a drop-in of its own. A country mirror the
+# installer picked is swapped for archive.ubuntu.com, which nobody retires.
+# Runs before the first apt-get update on a new machine, which needs both. Runs
+# twice safely: the drop-in is rewritten, the swap finds nothing the second
+# time, and the last lines print the servers resolved uses and the mirrors apt
+# reads.
+upstreams:
+	ssh $(ROOT) 'install -d /etc/systemd/resolved.conf.d && printf "[Resolve]\nDNS=9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9\n" > /etc/systemd/resolved.conf.d/10-upstream.conf && systemctl restart systemd-resolved'
+	ssh $(ROOT) 'sed -i -E "s#http://[a-z]{2}\.archive\.ubuntu\.com/#http://archive.ubuntu.com/#" /etc/apt/sources.list.d/ubuntu.sources'
+	ssh $(ROOT) 'resolvectl dns | head -n 1 && grep URIs /etc/apt/sources.list.d/ubuntu.sources'
 
 # Lets unattended-upgrades reboot the server when an update it installed needs
 # one (servers/vserver.md, "Updates and the nightly reboot"). It installs kernel

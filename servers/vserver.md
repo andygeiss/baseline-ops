@@ -189,7 +189,8 @@ job by hand: in a version pass, or for a fix that should not wait for 04:00.
 ## Names and packages
 
 **The host's DNS is one file, `/etc/systemd/resolved.conf.d/10-upstream.conf`**,
-naming Quad9 — the resolver `KNOPPERS` hands out too:
+naming Quad9 — the resolver `KNOPPERS` hands out too. `make upstreams` writes
+it, and swaps a country mirror for `archive.ubuntu.com`:
 
 ```
 [Resolve]
@@ -202,7 +203,8 @@ That happened on 2026-11-21, when a hand-run upgrade restarted resolved, and
 it stayed so for five days: the health check could not reach its ping URL,
 unattended-upgrades fetched nothing, and Caddy could not have renewed a
 certificate. The containers kept serving, so no site showed it. A rebuilt
-server needs this file back before anything else.
+server needs this file back before anything else, and `make verify-host`
+checks both.
 
 ```sh
 ssh andygeiss@vserver 'resolvectl dns | head -1; getent hosts hc-ping.com'   # a server, and an address
