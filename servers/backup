@@ -10,8 +10,11 @@ cd / || exit 1
 
 # What each one is, and what losing it costs: runbooks/restore.md, "Get the
 # server's own state back". /opt holds every server-owned file — site files,
-# secrets, site.env, litestream.yml, each .env — but not what a deploy writes
-# again, and not the snapshots, which the data below replaces. Of
+# site.env, litestream.yml, each .env — but not what a deploy writes again, not
+# the snapshots, which the data below replaces, and not an application's
+# secrets directory: an API key in an archive kept for a week is one more copy
+# to lose, and each is issued again from where its owner keeps it
+# (runbooks/rebuild.md, step 5). Of
 # /etc/systemd/network only wg0's key and the house's peer: the rest is
 # written again by `make wg-exit`, or names this machine's own address. The
 # host keys let a new server keep this one's identity, so no ssh client,
@@ -54,4 +57,5 @@ done
 tar -czf - --one-file-system \
 	--exclude='opt/*/src' --exclude='opt/*/src.old' --exclude='opt/*/src.new' \
 	--exclude='opt/*/incoming' --exclude='opt/*/snapshots' --exclude='opt/containerd' \
+	--exclude='opt/*/secrets' \
 	"$@" --transform="s,^${data#/},data," "${data#/}"

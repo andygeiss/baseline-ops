@@ -146,17 +146,20 @@ health-check:
 # state back" and "Get an application's data back"). Each application stops
 # for the seconds its copy takes. servers/backup runs on the server from
 # stdin, as wg-house does, and installs nothing there. servers/backup-pull is
-# the Mac's half: it refuses without FileVault, keeps the newest 30, and pings
+# the Mac's half: it refuses without FileVault and without the certificate it
+# encrypts to ($(BACKUP_CERT)), keeps the newest 7, and pings
 # the backup's dead man's switch when $(BACKUP_PING) exists. Run it as often
 # as you like.
 BACKUP_AGENT = com.andygeiss.vserver-backup
 BACKUP_HOME  = $(HOME)/.local/share/vserver-backup
 BACKUP_PING  = $(HOME)/.config/vserver-backup/ping.url
+BACKUP_CERT  = $(HOME)/.config/vserver-backup/recipient.pem
+BACKUP_DIR   = $(HOME)/Backups/vserver
 BACKUP_PLIST = $(HOME)/Library/LaunchAgents/$(BACKUP_AGENT).plist
 
 backup:
 	sh -n servers/backup-pull
-	ROOT='$(ROOT)' BACKUP_PING_FILE='$(BACKUP_PING)' sh servers/backup-pull
+	ROOT='$(ROOT)' BACKUP_PING_FILE='$(BACKUP_PING)' BACKUP_RECIPIENT='$(BACKUP_CERT)' BACKUP_DIR='$(BACKUP_DIR)' sh servers/backup-pull
 
 # The same backup every night at 02:30, from launchd, so it no longer waits for
 # you to remember it. The files are copied, as claude-sandbox's are, never
@@ -164,13 +167,19 @@ backup:
 # ssh as root on the server. So a change here reaches the nightly run only
 # through this target — read the diff first. The ping URL is a secret, written
 # by hand, mode 0400, and this target refuses without it: a nightly backup
-# nobody hears about is the gap it closes. Runs twice safely: the copies and
-# the plist are rewritten, the agent is booted out and in again, and the last
-# line prints what launchd actually has.
+# nobody hears about is the gap it closes. The archives' directory is kept out
+# of Time Machine (tmutil addexclusion, sticky, no sudo): a week of them is the
+# backup, and a copy on the Time Machine disk would outlive the week. Runs
+# twice safely: the copies and the plist are rewritten, the agent is booted out
+# and in again, and the last line prints what launchd actually has.
 backup-daily:
 	sh -n servers/backup-pull && sh -n servers/backup
 	test -s '$(BACKUP_PING)' || { echo "write the backup's ping URL to $(BACKUP_PING), mode 0400, first" >&2; exit 1; }
-	mkdir -p '$(BACKUP_HOME)' '$(HOME)/Library/LaunchAgents' '$(HOME)/Library/Logs'
+	/usr/bin/openssl x509 -noout -in '$(BACKUP_CERT)' || { echo "make the certificate the archives are encrypted to, $(BACKUP_CERT), first: runbooks/restore.md, \"Encrypted\"" >&2; exit 1; }
+	mkdir -p '$(BACKUP_HOME)' '$(HOME)/Library/LaunchAgents' '$(HOME)/Library/Logs' '$(BACKUP_DIR)'
+	chmod 0700 '$(BACKUP_DIR)'
+	tmutil addexclusion '$(BACKUP_DIR)'
+	tmutil isexcluded '$(BACKUP_DIR)'
 	install -m 0755 servers/backup-pull '$(BACKUP_HOME)/'
 	install -m 0644 servers/backup '$(BACKUP_HOME)/'
 	install -m 0644 servers/$(BACKUP_AGENT).plist '$(BACKUP_PLIST)'

@@ -13,10 +13,14 @@ Run every command from a checkout of this repository, on the Mac, unless a step
 says otherwise.
 
 ```sh
-ls -1t ~/Backups/vserver/vserver-*.tgz | head -n 1    # the archive this rebuild starts from
+ls -1t ~/Backups/vserver/vserver-*.tgz.cms | head -n 1    # the archive this rebuild starts from
 ```
 
-**If the old server was broken into, stop here.** Its secrets, its keys, and
+It is encrypted ([restore.md](restore.md), "Encrypted"): take the private key
+from the password manager into a file only you can read, `backup-key.pem`,
+outside the archives' directory, and delete it at the end.
+
+**If the old server was broken into, stop here.** Its credentials, its keys, and
 its certificates' private keys are in that archive, and an attacker has them
 too. Rebuild from the steps below, but put back only the site files and each
 application's data, and issue every credential again — new secrets, `make
@@ -36,9 +40,10 @@ answers with a key of its own, which your `known_hosts` rightly refuses, so
 the two commands that use `$new` skip the check, and only they do:
 
 ```sh
-f=$(ls -1t ~/Backups/vserver/vserver-*.tgz | head -n 1)
+f=$(ls -1t ~/Backups/vserver/vserver-*.tgz.cms | head -n 1)
 new='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
-scp $new "$f" root@vserver:/root/backup.tgz
+/usr/bin/openssl cms -decrypt -binary -inform DER -inkey backup-key.pem -in "$f" \
+    | ssh $new root@vserver '(umask 077 && cat > /root/backup.tgz)'
 ssh $new root@vserver 'mkdir /root/restore && tar -xzf /root/backup.tgz -C /root/restore --wildcards "etc/ssh/*" \
     && cp -a /root/restore/etc/ssh/ssh_host_* /etc/ssh/ && systemctl restart ssh'
 ssh root@vserver 'head -n 2 /etc/os-release'    # no warning: it is vserver again
@@ -102,13 +107,19 @@ back as its own, whatever number the new machine gave it.
 ssh root@vserver 'tar -xzf /root/backup.tgz -C /root/restore'
 ssh root@vserver 'install -d -m 700 -o andygeiss -g andygeiss ~andygeiss/.ssh \
     && cp -a /root/restore/home/andygeiss/.ssh/authorized_keys ~andygeiss/.ssh/ && cp -a /root/restore/opt/. /opt/'
-ssh andygeiss@vserver 'docker ps && ls -l /opt /opt/*/secrets'    # docker answers without sudo
+ssh andygeiss@vserver 'docker ps && ls -l /opt'    # docker answers without sudo
 ```
+
+**No application's secrets come back**: the archive leaves `/opt/<app>/secrets/`
+out. Put each file back from where its owner keeps it — the password manager,
+or a new key from the provider's console — as [new-app.md](new-app.md) step 4
+writes one: `/opt/<app>/secrets` 0755, each file 0400, owned by the
+application's UID.
 
 The archive holds `authorized_keys` but not its directory, which is why
 `install` makes that first, as the account's own. `authorized_keys` holds your key and the oMLX tunnel's restricted line
 ([vserver.md](../servers/vserver.md), "Tunnels from the house"). `/opt` holds
-every application's `compose.yaml`, `.env`, secrets and `site.env`, and the
+every application's `compose.yaml`, `.env` and `site.env`, and the
 proxy's site files. It holds no `src/`: the deploy in step 8 brings that back.
 
 ## 6. The house's way out, and the rest of the host

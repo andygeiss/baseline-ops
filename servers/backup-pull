@@ -4,10 +4,15 @@
 # checkout. `make backup-daily` runs a copy every night, from launchd
 # (runbooks/restore.md, "Get the server's own state back").
 #
-# It refuses to run on a Mac without FileVault: the archive holds every secret
-# on the server, unencrypted. It lands as .part and is renamed only once tar
-# can read all of it and it holds the site files, so a cut connection never
-# leaves a file that looks whole. The newest $BACKUP_KEEP are kept.
+# The archive is encrypted on the Mac to a certificate, $BACKUP_RECIPIENT, with
+# the openssl macOS ships (CMS, AES-256): the key that opens it is never on
+# this Mac, so neither the nightly job nor a stolen disk or Time Machine copy
+# can read it. It refuses to run without the certificate, and without FileVault:
+# the archive is plain on this disk for the seconds it takes to check and
+# encrypt it, in a file only you can read, removed whatever happens. It lands
+# as .part and is renamed only once tar could read all of it and it held the
+# site files, so a cut connection never leaves a file that looks whole. The
+# newest $BACKUP_KEEP are kept: a week (runbooks/restore.md).
 #
 # When the ping file exists, a good backup pings its URL and a failed one pings
 # /fail with the reasons, as servers/health-check does. A Mac that stops
@@ -19,13 +24,19 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 root=${ROOT:-root@vserver}
 dir=${BACKUP_DIR:-$HOME/Backups/vserver}
-keep=${BACKUP_KEEP:-30}
+keep=${BACKUP_KEEP:-7}
 ping_file=${BACKUP_PING_FILE:-$HOME/.config/vserver-backup/ping.url}
+recipient=${BACKUP_RECIPIENT:-$HOME/.config/vserver-backup/recipient.pem}
+plain=
 
 pull() {
 	fdesetup status | grep -q '^FileVault is On' || {
 		echo "backup: FileVault is off on this Mac, and the archive holds every secret on the server." >&2
 		echo "backup: turn it on in System Settings, Privacy & Security, FileVault, and run this again." >&2
+		return 1
+	}
+	/usr/bin/openssl x509 -noout -in "$recipient" 2> /dev/null || {
+		echo "backup: no certificate to encrypt to at $recipient: make one, runbooks/restore.md, \"Encrypted\"." >&2
 		return 1
 	}
 	sh -n "$here/backup" || return 1
@@ -36,19 +47,24 @@ pull() {
 	set -- "$root"
 	[ -t 0 ] || set -- -o BatchMode=yes "$@"
 
-	f=$dir/vserver-$(date -u +%Y%m%dT%H%M%SZ).tgz
-	{ (umask 077 && ssh "$@" sh -s < "$here/backup" > "$f.part") &&
-		tar -tzf "$f.part" | grep -q '^opt/caddy/sites/' &&
+	f=$dir/vserver-$(date -u +%Y%m%dT%H%M%SZ).tgz.cms
+	plain=$(umask 077 && mktemp "$dir/.plain.XXXXXX") || return 1
+	{ ssh "$@" sh -s < "$here/backup" > "$plain" &&
+		tar -tzf "$plain" | grep -q '^opt/caddy/sites/' &&
+		(umask 077 && /usr/bin/openssl cms -encrypt -binary -aes256 -outform DER \
+			-in "$plain" -out "$f.part" "$recipient") &&
 		mv "$f.part" "$f" && ls -l "$f"; } || {
-		rm -f "$f.part"
+		rm -f "$plain" "$f.part"
 		echo "backup: no archive kept" >&2
 		return 1
 	}
-	ls -1t "$dir"/vserver-*.tgz | tail -n +$((keep + 1)) | xargs rm -f --
+	rm -f "$plain"
+	# The archives from before encryption, vserver-*.tgz, go by the same count.
+	ls -1t "$dir"/vserver-*.tgz "$dir"/vserver-*.tgz.cms 2> /dev/null | tail -n +$((keep + 1)) | xargs rm -f --
 }
 
 errors=$(mktemp) || exit 1
-trap 'rm -f "$errors"' EXIT
+trap 'rm -f "$errors" ${plain:+"$plain"}' EXIT
 status=0
 pull 2> "$errors" || status=1
 cat "$errors" >&2

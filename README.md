@@ -84,7 +84,7 @@ counted, so a new one cannot make the list wrong:
 - `health-check` and `verify-host` say whether the server is well and whether
   it matches its document — same document, "How you find out".
 - `backup` reads the server, the applications' data included, but keeps what
-  it reads on the Mac you work on. That copy is the backup; nothing in the
+  it reads on the Mac you work on, encrypted, for a week. That copy is the backup; nothing in the
   cloud holds one. [runbooks/restore.md](runbooks/restore.md), "Get the
   server's own state back" and "Get an application's data back", is the way
   back. `backup-daily` runs it every night from launchd, from a copy
@@ -129,7 +129,7 @@ baseline-ops/
 │   └── restore.md              ← get the data back
 ├── servers/
 │   ├── backup                  ← the server's own state and the apps' data as one tar.gz; make backup keeps it on the Mac
-│   ├── backup-pull             ← the Mac's half of make backup: FileVault check, keep 30, ping
+│   ├── backup-pull             ← the Mac's half of make backup: FileVault check, encrypt, keep 7, ping
 │   ├── com.andygeiss.vserver-backup.plist ← the launchd job make backup-daily installs
 │   ├── conn-limits             ← per-address limits on :443; make conn-limits ships it
 │   ├── health-check            ← every five minutes, ping a dead man's switch; make health-check ships it, with its units

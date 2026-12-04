@@ -100,8 +100,8 @@ before it belongs in a cron line nobody remembers.
 
 Some files are true of this machine only, so no repository holds them. `make
 backup`, run on your Mac, copies them there as one dated archive in
-`~/Backups/vserver/`. Run it as often as you like. The newest 30 are kept, and
-nothing is installed on the server for it. `make backup-daily` runs it every
+`~/Backups/vserver/`, encrypted. Run it as often as you like. The newest 7 are
+kept, a week of nights, and nothing is installed on the server for it. `make backup-daily` runs it every
 night at 02:30 from launchd, so the newest archive is at most a day old
 without you remembering anything. A Mac asleep at 02:30 runs it when it
 wakes.
@@ -109,7 +109,8 @@ wakes.
 | What | Where | Lost means |
 |---|---|---|
 | site files | `/opt/caddy/sites/*.caddy` | every domain, written again from memory |
-| secrets, `site.env`, `litestream.yml`, `.env` | `/opt/<app>/` | every credential issued again |
+| `site.env`, `litestream.yml`, `.env` | `/opt/<app>/` | every credential issued again |
+| *not kept:* each application's secrets | `/opt/<app>/secrets/` | put back from where their owner keeps them ([rebuild.md](rebuild.md), step 5) |
 | wg0's key, and the house's peer | `/etc/systemd/network/wg0.key`, `50-wg0.netdev.d/` | the house set up again: `make wg-house` |
 | the ssh host keys | `/etc/ssh/ssh_host_*_key{,.pub}` | every ssh client refuses the new server, the Studio's tunnel included, until told to trust it |
 | the deploy account's keys | `/home/andygeiss/.ssh/authorized_keys` | the oMLX tunnel's restricted line written again from vserver.md |
@@ -123,15 +124,42 @@ application is what `bin/deploy` has deployed — it has a `deploy.lock`, which
 the backup holds while it copies, so no deploy starts halfway and the health
 check does not count the stop.
 
-**The archive holds every secret on the server, unencrypted.** The directory
-and each file are mode `0700` and `0600`. The Mac's disk MUST be encrypted
-(FileVault), and so MUST the disk Time Machine copies it to. `make backup`
-refuses to run while FileVault is off. It cannot see whether the Time Machine
-disk is encrypted, so check that yourself: System Settings, General, Time
-Machine, the disk's options show "Encrypt backups".
+### Encrypted
+
+The archive still holds credentials (`site.env`, `.env`, `wg0.key`, the host
+keys), though no application's secrets directory. So it is encrypted on the
+Mac, to a certificate, with the `openssl` macOS ships (CMS, AES-256), and kept
+as `vserver-<date>.tgz.cms`. The private key that opens it is never on the
+Mac: keep it in your password manager, beside the other server credentials.
+Make the pair once:
+
+```sh
+mkdir -p ~/.config/vserver-backup && cd "$(mktemp -d)" && umask 077 \
+	&& /usr/bin/openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj /CN=vserver-backup \
+		-keyout backup-key.pem -out ~/.config/vserver-backup/recipient.pem
+# put backup-key.pem into the password manager, then: rm -P backup-key.pem
+```
+
+The archive is plain on the Mac's disk only for the seconds it takes to check
+and encrypt it, in a file only you can read, and removed whatever happens. So
+the Mac's disk MUST still be encrypted (FileVault): `make backup` refuses to run
+while FileVault is off, and without the certificate. The directory is mode
+`0700`, and `make backup-daily` keeps it out of Time Machine (`tmutil
+addexclusion`): a week of archives is the backup, and a copy on the Time
+Machine disk would outlive the week. Archives from before encryption,
+`vserver-<date>.tgz`, go by the same count of 7; delete them by hand to be rid
+of them sooner.
 
 ```sh
 make backup    # on the Mac; prints the archive it kept
+```
+
+To open one, the private key from the password manager in a file only you can
+read, never in the archive's directory:
+
+```sh
+/usr/bin/openssl cms -decrypt -binary -inform DER -inkey backup-key.pem \
+	-in ~/Backups/vserver/vserver-<date>.tgz.cms -out vserver-<date>.tgz
 ```
 
 ### Every night, and the alert when it stops
@@ -163,14 +191,16 @@ alert tells you.
 
 ### Rehearse it
 
-Unpack the newest archive into a scratch directory on the Mac and look at it.
-Check that the site files name your domains and that a secret is the right
-size, not empty:
+Open the newest archive into a scratch directory on the Mac and look at it.
+Check that the site files name your domains, that `wg0.key` is the right
+size, not empty, and that no secrets directory is there:
 
 ```sh
-f=$(ls -1t ~/Backups/vserver/vserver-*.tgz | head -n 1)
-mkdir /tmp/restore-check && tar -xzf "$f" -C /tmp/restore-check
-ls -lR /tmp/restore-check/opt/caddy/sites /tmp/restore-check/opt/*/secrets
+f=$(ls -1t ~/Backups/vserver/vserver-*.tgz.cms | head -n 1)
+mkdir /tmp/restore-check && /usr/bin/openssl cms -decrypt -binary -inform DER -inkey backup-key.pem -in "$f" \
+	| tar -xzf - -C /tmp/restore-check
+ls -lR /tmp/restore-check/opt/caddy/sites /tmp/restore-check/etc/systemd/network
+ls -d /tmp/restore-check/opt/*/secrets    # no such file: secrets are not kept
 rm -rf /tmp/restore-check
 ```
 
@@ -186,10 +216,11 @@ never been installed on this Mac, so only runs by hand had counted.
 
 On a server that lost its disk, follow [rebuild.md](rebuild.md) instead: it
 puts back all of it, in order. For one file on a server that still runs, copy the
-archive over and unpack it into a scratch directory, never over `/`:
+archive over, opened as above, and unpack it into a scratch directory, never
+over `/`:
 
 ```sh
-scp ~/Backups/vserver/vserver-<date>.tgz root@vserver:/root/
+scp vserver-<date>.tgz root@vserver:/root/
 ssh root@vserver 'mkdir /root/restore && tar -xzf /root/vserver-<date>.tgz -C /root/restore'
 ```
 

@@ -107,7 +107,7 @@ Two separate things are at risk.
 | certificates and the ACME account | volume `caddy_data` | Caddy fetches them again; rate limits if many at once |
 
 - [x] `servers/backup`: one tar.gz of the table above, written to stdout.
-      `make backup` runs it on the Mac, over ssh, and keeps the newest 30 in
+      `make backup` runs it on the Mac, over ssh, and keeps the newest 7 in
       `~/Backups/vserver`. No cloud storage, no timer, nothing installed on
       the server: the Mac holds the backup, and you run it as often as you like
 - [ ] FileVault on the Mac, and on Time Machine's disk: the archive holds every
@@ -115,6 +115,15 @@ Two separate things are at risk.
       Machine's "Encrypt backups" is still checked by hand
 - [x] `make backup-daily`: the same backup every night from launchd, from a
       copy the sandbox cannot edit, pinging a check of its own
+- [x] 2026-12-04, for AbiPeak's legal decision 0.4 (its owner's word, „do as
+      recommended“): the archive leaves every `/opt/<app>/secrets` out, is
+      encrypted on the Mac to a certificate whose key is never there
+      (`openssl cms`, as macOS ships it), keeps 7, not 30, and its directory
+      is out of Time Machine (`tmutil addexclusion` in `make backup-daily`).
+      Time Machine's "Encrypt backups" no longer guards it
+- [ ] The certificate made, its key in the password manager, `make
+      backup-daily` run again, and the first `.tgz.cms` opened once
+      (runbooks/restore.md, "Encrypted" and "Rehearse it")
 - [ ] Install it on the Mac, and see the first nightly ping arrive
 - [x] `runbooks/restore.md`, "Get the server's own state back", rehearsed once
       into a scratch directory
