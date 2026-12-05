@@ -14,10 +14,13 @@ Run every command from a checkout of this repository.
 ## Install, once per server
 
 ```sh
-# 1. The network every application joins, and the directory the proxy runs from.
+# 1. Every network compose.yaml names, and the directory the proxy runs from.
+#    Compose refuses an external network that is missing, so all of them
+#    exist before the first up, with the flags compose.yaml's comments give.
 #    /opt belongs to root, so root makes the directory and hands it over.
 ssh root@vserver 'mkdir -p /opt/caddy && chown andygeiss:andygeiss /opt/caddy'
-ssh andygeiss@vserver 'docker network create web && mkdir -p /opt/caddy/sites'
+ssh andygeiss@vserver 'docker network create web && docker network create relay && docker network create --internal www'
+ssh andygeiss@vserver 'mkdir -p /opt/caddy/sites'
 
 # 2. The stack, from this repository.
 scp caddy/compose.yaml caddy/Caddyfile andygeiss@vserver:/opt/caddy/
@@ -74,14 +77,9 @@ one host. Before that: a bigger host.
 The same stack, the same files, on [the AWS host](../servers/aws.md), with
 `andygeiss@aws`. Three things differ:
 
-- **Every network `compose.yaml` names must exist before `up`**, including one
-  for an application this host does not run: the file is shared, and Compose
-  refuses an external network that is missing.
-
-  ```sh
-  ssh andygeiss@aws 'docker network create web && docker network create relay && docker network create --internal www'
-  ```
-
+- **Install step 1 makes networks for applications this host does not run.**
+  The file is shared, and Compose refuses an external network that is
+  missing, so every one it names exists here too, empty.
 - **The `tunnel` and `house-only` snippets have nothing to reach.** No house
   tunnel binds `docker0`, and no wg0 carries the house's address, so a
   `house-only` site would answer `403` to everyone. Import `site` only.

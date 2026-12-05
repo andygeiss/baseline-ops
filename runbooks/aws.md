@@ -137,9 +137,9 @@ make health-check ROOT=root@aws
 ## 9. The proxy
 
 [caddy.md](caddy.md), "Install, once per server", with `andygeiss@aws` and
-`root@aws`. One thing differs: `caddy/compose.yaml` names every application's
-network, and `up` fails on one that does not exist. So create each before the
-proxy starts, as [caddy.md](caddy.md), "On AWS", says.
+`root@aws`, and its "On AWS" notes. Its step 1 creates every network
+`caddy/compose.yaml` names, one for an application this host does not run
+included: `up` fails on one that does not exist.
 
 ## 10. Point the names here
 
@@ -185,6 +185,24 @@ make aws-stack STACK=<stack> PARAMS=$HOME/.config/aws-host/<stack>.json
 A change to `DeployPublicKey` changes the user data, which stops and starts
 the instance and changes no key: the first boot is the only one that reads it.
 Change a key on the host instead.
+
+## Grow the disk
+
+Never through `RootVolumeSize`: a change there replaces the instance, and the
+new one starts empty. Grow the volume in place, then the partition and the
+file system on the host. Leave `RootVolumeSize` in the parameters file as it
+is, so no later `make aws-stack` touches the disk:
+
+```sh
+vol=$(aws ec2 describe-instances --instance-ids <InstanceId> \
+    --query 'Reservations[0].Instances[0].BlockDeviceMappings[0].Ebs.VolumeId' --output text)
+aws ec2 modify-volume --volume-id "$vol" --size <GiB>
+aws ec2 describe-volumes-modifications --volume-ids "$vol" \
+    --query 'VolumesModifications[0].ModificationState' --output text    # optimizing or completed
+ssh root@aws 'growpart /dev/nvme0n1 1 && resize2fs /dev/nvme0n1p1 && df -h /'
+```
+
+The size only grows, and AWS allows one change per volume every six hours.
 
 ## Tear it down
 

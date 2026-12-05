@@ -48,9 +48,12 @@ port is open for ssh: the security group lets in 80 and 443 and nothing else.
 sshd still runs, key-only, and the session carries ssh to it. So `scp`,
 `ssh -L`, every `make` target and `bin/deploy` work as they do on vserver.
 
-**Two locks, not one.** AWS decides who may open a session: your IAM
-identity, signed in with MFA. sshd then checks your key, as on vserver. A
-stolen key alone reaches nothing, and neither does a stolen AWS login alone.
+**The AWS login is the lock that matters.** AWS decides who may open a
+session: your IAM identity. sshd then checks your key, as on vserver, so a
+stolen key alone reaches nothing. A stolen AWS login alone is root on the
+host: Session Manager's plain shell and Run Command (`ssm:SendCommand`) need
+no ssh key, and nothing in this stack restricts either. So that identity MUST
+sign in with MFA.
 
 On the Mac you work on, once:
 

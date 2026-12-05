@@ -55,10 +55,20 @@ ssh root@vserver 'mkdir -p /opt/<app> && chown andygeiss:andygeiss /opt/<app>'  
 ssh andygeiss@vserver 'mkdir -p /opt/<app>/secrets && chmod 700 /opt/<app>/secrets'
 ```
 
-If the application has settings that are true of this server and not secret —
-which model host to call, who the tenant is — put them in `/opt/<app>/site.env`,
-one `KEY=value` per line. The template reads it when it exists and does not miss
-it when it does not. No deploy ever touches it; that is what lets the same
+Settings that are true of this server and not secret go in
+`/opt/<app>/site.env`, one `KEY=value` per line. One is required: the
+template sets `ENV=prod`, and an application built on the baseline refuses to
+start under `ENV=prod` without `BASE_URL`, the public origin its links are
+built from (the baseline's `operations/web-application.md`, "Environment
+contract"):
+
+```sh
+ssh andygeiss@vserver 'echo BASE_URL=https://<domain> > /opt/<app>/site.env'
+```
+
+Add any others on lines below it — which model host to call, who the tenant is.
+The template reads the file when it exists and does not miss it when it does
+not. No deploy ever touches it; that is what lets the same
 repository serve production from one box and staging from another.
 
 ## 4. Put the secrets in place
@@ -67,11 +77,12 @@ For each secret the application reads:
 
 ```sh
 scp smtp-key andygeiss@vserver:/opt/<app>/secrets/smtp-key
-ssh andygeiss@vserver 'chmod 400 /opt/<app>/secrets/smtp-key && chown 10001 /opt/<app>/secrets/smtp-key'
+ssh root@vserver 'chown 10001 /opt/<app>/secrets/smtp-key && chmod 400 /opt/<app>/secrets/smtp-key'
 ```
 
 `chown 10001` matters: the container runs as that UID and cannot read a file it
-does not own at mode `0400`. If the application has no secrets, delete both
+does not own at mode `0400`. Only root may give a file to another UID, so that
+line runs as root. If the application has no secrets, delete both
 `secrets:` blocks from `compose.yaml` instead.
 
 ## 5. Answer the off-box question

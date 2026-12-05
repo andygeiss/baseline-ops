@@ -31,8 +31,10 @@ if systemctl is-enabled --quiet wg-exit 2> /dev/null; then
 	set -- "$@" etc/systemd/network/wg0.key etc/systemd/network/50-wg0.netdev.d
 fi
 
-# Each application's data, copied cold, as a deploy's snapshot is: stopped, so
-# the database and its WAL are one consistent state. An application is what
+# Each application's data, copied cold: every service of the project stopped,
+# a Litestream sidecar included, which checkpoints into the same volume, so
+# the database and its WAL are one consistent state. Afterwards exactly the
+# services that were running start again. An application is what
 # bin/deploy has deployed, so it has a deploy.lock, and its volume is
 # <app>_data. Holding the lock means no deploy starts mid-copy, and the health
 # check skips the application for the seconds it is down. The copies wait in
@@ -46,11 +48,11 @@ for dir in /opt/*/; do
 	volume=$(docker volume inspect -f '{{.Mountpoint}}' "${app}_data" 2> /dev/null) || continue
 	flock -w 120 "$dir/deploy.lock" sh -c '
 		cd "$1" || exit 1
-		running=$(docker compose ps --status running -q app) || exit 1
-		[ -z "$running" ] || docker compose stop app > /dev/null 2>&1 || exit 1
+		running=$(docker compose ps --status running --services) || exit 1
+		[ -z "$running" ] || docker compose stop > /dev/null 2>&1 || exit 1
 		mkdir "$3" && cp -a "$2/." "$3/"
 		status=$?
-		[ -z "$running" ] || docker compose start app > /dev/null 2>&1 || status=1
+		[ -z "$running" ] || docker compose start $running > /dev/null 2>&1 || status=1
 		exit "$status"' sh "$dir" "$volume" "$data/$app" || {
 		echo "backup: could not copy $app's data" >&2
 		apps_failed=1

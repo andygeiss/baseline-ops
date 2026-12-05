@@ -51,7 +51,11 @@ Parameters:
     Default: 30
     MinValue: 16
     MaxValue: 1024
-    Description: The root volume in GiB, gp3, encrypted. It can grow later, never shrink.
+    Description: >-
+      The root volume in GiB, gp3, encrypted. Read at create only: a change
+      here replaces the instance with an empty one. Grow the volume in place
+      instead, and leave this value as it is (runbooks/aws.md, "Grow the
+      disk"). It never shrinks.
 
   DeployPublicKey:
     Type: String

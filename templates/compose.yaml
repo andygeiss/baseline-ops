@@ -26,7 +26,7 @@ services:
     stop_grace_period: 15s      # longer than the app's ~10 s shutdown deadline
     expose: ["8080"]            # no ports: — only Caddy, on this app's network, can reach it
     environment:                # how it is operated; the image owns HOST, PORT, DATABASE_URL
-      ENV: prod
+      ENV: prod                 # needs BASE_URL in site.env: runbooks/new-app.md, step 3
       LOG_LEVEL: info
       GOMEMLIMIT: 450MiB
       CREDENTIALS_DIRECTORY: /run/secrets

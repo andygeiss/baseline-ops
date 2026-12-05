@@ -42,7 +42,7 @@ is why it is a mounted file and not the environment variables Litestream would
 also accept. It is never committed and never deployed.
 
 ```sh
-ssh andygeiss@vserver 'chmod 400 /opt/<app>/litestream.yml && chown 10001 /opt/<app>/litestream.yml'
+ssh root@vserver 'chown 10001 /opt/<app>/litestream.yml && chmod 400 /opt/<app>/litestream.yml'    # only root gives a file away
 ssh andygeiss@vserver 'cd /opt/<app> && docker compose up -d'
 ssh andygeiss@vserver 'cd /opt/<app> && docker compose logs litestream | tail -20'
 ```
@@ -82,7 +82,7 @@ within some number of days MUST set all three at or below it
 ([aws.md](../servers/aws.md), "How long deleted data survives").
 
 The rehearsal and the restore below run unchanged on the AWS host, with
-`andygeiss@aws`; `<replica-url>` is the `url` above. Rehearse once on the
+`andygeiss@aws`. Rehearse once on the
 host before launch, and once more from another host, such as a throwaway
 instance from the same template with `ExistingBucket` set: only that proves
 the replica outlives the machine that wrote it.
@@ -93,13 +93,26 @@ A replica nobody has restored from is a belief, not a backup. Do this once, on
 purpose, and write down what you ran:
 
 ```sh
-# Into a scratch path, never over the live database.
+# Into the data volume under a scratch name, never over the live database.
 ssh andygeiss@vserver 'cd /opt/<app> && docker compose run --rm --entrypoint litestream \
-    litestream restore -config /etc/litestream.yml -o /tmp/check.db <replica-url>'
+    litestream restore -config /etc/litestream.yml -o /var/lib/app/restore-check.db /var/lib/app/app.db'
 ```
+
+The last argument is the `path` in `litestream.yml`: restore finds the replica
+and its credentials there. A replica URL instead would read no config file,
+and Litestream refuses a URL and `-config` together.
 
 Then open the copy and look at it — row counts, the newest record, anything that
 proves it is the data you expect rather than an empty file with the right name.
+The Litestream image has no sqlite3, so look on the Mac, and delete both
+copies after:
+
+```sh
+ssh andygeiss@vserver 'docker run --rm --pull never -v <app>_data:/d:ro alpine:3.24 cat /d/restore-check.db' > /tmp/check.db
+sqlite3 "file:/tmp/check.db?immutable=1" 'PRAGMA integrity_check'
+rm /tmp/check.db
+ssh andygeiss@vserver 'docker run --rm --pull never -v <app>_data:/d alpine:3.24 rm /d/restore-check.db'
+```
 
 ## Restore for real
 
@@ -110,13 +123,18 @@ proves it is the data you expect rather than an empty file with the right name.
    ssh andygeiss@vserver 'cd /opt/<app> && docker compose stop app litestream'
    ```
 
-2. **Restore to a scratch path and inspect it**, exactly as in the rehearsal.
-   Never restore straight over the live file: if the replica is older or emptier
-   than you think, you have just destroyed the only other copy.
+2. **Restore to the scratch name and inspect it**, exactly as in the
+   rehearsal, but leave `restore-check.db` in the volume. Never restore
+   straight over the live file: if the replica is older or emptier than you
+   think, you have just destroyed the only other copy.
 
-3. **Move it into place**, then start again:
+3. **Move it into place**, then start again. The old database's `-wal` and
+   `-shm` files go first: left beside the restored file, SQLite would replay
+   the old log into it.
 
    ```sh
+   ssh andygeiss@vserver 'docker run --rm --pull never -v <app>_data:/d alpine:3.24 \
+       sh -c "cd /d && rm -f app.db-wal app.db-shm && mv restore-check.db app.db"'
    ssh andygeiss@vserver 'cd /opt/<app> && docker compose up -d'
    ssh andygeiss@vserver 'cd /opt/<app> && docker compose ps'   # healthy, and the app agrees
    ```
@@ -156,8 +174,8 @@ wakes.
 | certificates and the ACME account | volume `caddy_caddy_data` | Caddy asks for them again, and many at once meets Let's Encrypt's rate limits |
 | each application's data | volume `<app>_data`, as `data/<app>/` | the users' data, since the last `make backup` |
 
-An application's data is copied cold, as a deploy's snapshot is: the
-application stops for the seconds the copy takes, and starts again. An
+An application's data is copied cold: the application, and a Litestream
+sidecar if it has one, stop for the seconds the copy takes, and start again. An
 application is what `bin/deploy` has deployed — it has a `deploy.lock`, which
 the backup holds while it copies, so no deploy starts halfway and the health
 check does not count the stop.
@@ -280,8 +298,9 @@ sqlite3 makes an empty database for a name that does not exist, and an empty
 database passes.
 
 ```sh
-f=$(ls -1t ~/Backups/vserver/vserver-*.tgz | head -n 1)
-mkdir /tmp/restore-check && tar -xzf "$f" -C /tmp/restore-check data
+f=$(ls -1t ~/Backups/vserver/vserver-*.tgz.cms | head -n 1)
+mkdir /tmp/restore-check && /usr/bin/openssl cms -decrypt -binary -inform DER -inkey backup-key.pem -in "$f" \
+	| tar -xzf - -C /tmp/restore-check data
 ls -lR /tmp/restore-check/data
 for db in /tmp/restore-check/data/*/*.db; do
 	[ -s "$db" ] && echo "$db: $(sqlite3 "file:$db?immutable=1" 'PRAGMA integrity_check')"
@@ -306,16 +325,19 @@ not open the WAL database, hence the line above.
 
 It throws away everything written since the backup, so it is a decision, as
 putting a deploy's snapshot back is. Into a scratch directory first, never
-straight into the volume:
+straight into the volume. The private key in `backup-key.pem`, as in
+"Encrypted"; for the AWS host's own archives, read
+`~/Backups/aws/aws-<date>.tgz.cms`:
 
 ```sh
-scp ~/Backups/vserver/vserver-<date>.tgz root@vserver:/root/
-ssh root@vserver 'mkdir /root/restore && tar -xzf /root/vserver-<date>.tgz -C /root/restore data/<app>'
+/usr/bin/openssl cms -decrypt -binary -inform DER -inkey backup-key.pem \
+	-in ~/Backups/vserver/vserver-<date>.tgz.cms | ssh root@vserver '(umask 077 && cat > /root/backup.tgz)'
+ssh root@vserver 'mkdir /root/restore && tar -xzf /root/backup.tgz -C /root/restore data/<app>'
 ssh root@vserver 'cd /opt/<app> && docker compose stop app \
     && docker run --rm --pull never -v <app>_data:/data -v /root/restore/data/<app>:/in:ro alpine:3.24 \
        sh -c "find /data -mindepth 1 -delete && cp -a /in/. /data/" \
     && docker compose start app'
-ssh root@vserver 'rm -rf /root/restore /root/vserver-<date>.tgz'
+ssh root@vserver 'rm -rf /root/restore /root/backup.tgz'
 ```
 
 `cp -a` keeps the owner, 10001, that tar kept. Then check `/healthz` and a row

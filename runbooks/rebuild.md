@@ -37,14 +37,15 @@ Point `vserver` at the new address in the Mac's `/etc/hosts`
 ([vserver.md](../servers/vserver.md), "Reaching it"). Then copy the archive
 over and put the old server's host keys back. Until they are back, the machine
 answers with a key of its own, which your `known_hosts` rightly refuses, so
-the two commands that use `$new` skip the check, and only they do:
+the two commands that carry the two `-o` options skip the check, and only they
+do:
 
 ```sh
 f=$(ls -1t ~/Backups/vserver/vserver-*.tgz.cms | head -n 1)
-new='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
 /usr/bin/openssl cms -decrypt -binary -inform DER -inkey backup-key.pem -in "$f" \
-    | ssh $new root@vserver '(umask 077 && cat > /root/backup.tgz)'
-ssh $new root@vserver 'mkdir /root/restore && tar -xzf /root/backup.tgz -C /root/restore --wildcards "etc/ssh/*" \
+    | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@vserver '(umask 077 && cat > /root/backup.tgz)'
+ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@vserver \
+    'mkdir /root/restore && tar -xzf /root/backup.tgz -C /root/restore --wildcards "etc/ssh/*" \
     && cp -a /root/restore/etc/ssh/ssh_host_* /etc/ssh/ && systemctl restart ssh'
 ssh root@vserver 'head -n 2 /etc/os-release'    # no warning: it is vserver again
 ```
@@ -152,26 +153,56 @@ ssh andygeiss@vserver 'head -qn1 /opt/caddy/sites/*.caddy' | cut -d' ' -f1
 
 ## 8. Bring back each application
 
-Before the proxy, so no visitor sees an application with an empty volume. The
-`web` network comes first, because every application joins it:
+Before the proxy, so no visitor sees an application with an empty volume.
+
+The networks come first. Compose refuses an external network that is missing,
+so every one must exist before a deploy or the proxy starts: the three the
+proxy's `compose.yaml` names, with the same flags as before, and each
+application's own ([new-app.md](new-app.md), step 6):
 
 ```sh
-ssh andygeiss@vserver 'docker network create web'
+ssh andygeiss@vserver 'docker network create web && docker network create relay && docker network create --internal www'
 ssh andygeiss@vserver 'for d in /opt/*/; do [ -f "$d/deploy.lock" ] && echo "$(basename "$d") $(cat "$d/.env")"; done'
 ```
 
-That prints each application and the version it ran. For each one, from its
-checkout, deploy that version. The first deploy builds the image and makes the
-volume, empty:
+The second line prints each application and the version it ran. An
+application whose network the first line did not make gets its own now,
+`--internal` unless the proxy's `compose.yaml` says it calls out:
+
+```sh
+ssh andygeiss@vserver 'docker network create --internal <app>'
+```
+
+**An application with a Litestream sidecar** (its `compose.yaml` has a
+`litestream` service) gets its database back from the replica *before* its
+first deploy. The deploy starts the sidecar too, and a sidecar on a new, empty
+database replicates that over the replica. Make the volume, give it to the
+application's UID, and restore into it:
+
+```sh
+ssh andygeiss@vserver 'cd /opt/<app> && docker compose create litestream \
+    && docker run --rm -v <app>_data:/var/lib/app alpine:3.24 chown 10001:10001 /var/lib/app \
+    && docker compose run --rm --entrypoint litestream litestream restore -config /etc/litestream.yml /var/lib/app/app.db'
+```
+
+Then, for every application, from its checkout, deploy the version it ran:
 
 ```sh
 ~/workspace/baseline-ops/bin/deploy <version>
 ```
 
-Then put its data back with [restore.md](restore.md), "Get an application's
-data back", "Restore for real". The archive is already unpacked in
-`/root/restore`, so skip its `scp` and `tar` lines, and start at the line that
-stops the app.
+The first deploy builds the image. **An application without a sidecar** then
+starts on an empty volume; put its data back from the unpacked archive. This is
+[restore.md](restore.md), "Get an application's data back", "Restore for
+real", without its `scp`, `tar` and `rm` lines: `/root/restore` must stay until
+step 11.
+
+```sh
+ssh root@vserver 'test -d /root/restore/data/<app> && cd /opt/<app> && docker compose stop app \
+    && docker run --rm --pull never -v <app>_data:/data -v /root/restore/data/<app>:/in:ro alpine:3.24 \
+       sh -c "find /data -mindepth 1 -delete && cp -a /in/. /data/" \
+    && docker compose start app'
+```
 
 ## 9. Start the proxy
 
@@ -258,21 +289,68 @@ its replica afterwards, [restore.md](restore.md), "Restore for real".
 new stack under a new name, with the lost one's bucket in `ExistingBucket`,
 so the new role reads the replicas:
 
-1. [aws.md](aws.md), steps 1 to 9, with a new parameters file and
-   `ExistingBucket=<the lost stack's BucketName>`. The new instance has a new
-   id: put it in the `Host aws` block's `HostName` line, as `make
-   aws-ssh-config` prints it, and let ssh learn the new host key, which is
-   right — the old one died with the disk.
-2. The server's own files from the newest `make backup ROOT=root@aws`
-   archive, if there is one: steps 5 and 9 above, for `/opt` and the
-   certificates. Without one, write the site files again from the list of
-   names, and let Caddy ask for certificates.
-3. Each application: deploy its version, then [restore.md](restore.md),
-   "Restore for real", from its replica.
-4. [aws.md](aws.md), step 10: every A record names the new `PublicIp`.
-5. `make verify-host ROOT=root@aws KIND=aws`.
-6. The lost stack: [aws.md](aws.md), "Tear it down". Its bucket is the new
-   stack's now, so keep it; delete its snapshots.
+1. [aws.md](aws.md), steps 1 to 8, with a new parameters file and
+   `ExistingBucket=<the lost stack's BucketName>`. Not step 9 yet: the proxy
+   starts in step 4 below, once its site files and certificates are back. The
+   new instance has a new id: put it in the `Host aws` block's `HostName`
+   line, as `make aws-ssh-config` prints it, and let ssh learn the new host
+   key, which is right — the old one died with the disk.
+2. The lost host's files, into `/root/restore` on the new one. **The newest
+   snapshot first**: snapshots are regional, so they outlive the instance,
+   its volume and its zone, and the newest is at most a day old. It holds
+   all of the old disk — `/opt` with every secret, `caddy_caddy_data`, and
+   every application's volume. Make a volume from it in the new instance's
+   zone and mount it read-only:
+
+   ```sh
+   aws ec2 describe-snapshots --owner-ids self --filters Name=tag:Backup,Values=<lost stack> \
+       --query 'reverse(sort_by(Snapshots,&StartTime))[].[SnapshotId,StartTime]' --output text
+   az=$(aws ec2 describe-instances --instance-ids <InstanceId> \
+       --query 'Reservations[0].Instances[0].Placement.AvailabilityZone' --output text)
+   vol=$(aws ec2 create-volume --snapshot-id <snapshot> --availability-zone "$az" --volume-type gp3 \
+       --query VolumeId --output text)
+   aws ec2 wait volume-available --volume-ids "$vol"
+   aws ec2 attach-volume --volume-id "$vol" --instance-id <InstanceId> --device /dev/sdf
+   ssh root@aws 'lsblk -o NAME,SIZE,MOUNTPOINTS'    # the new disk has no mount point, usually nvme1n1
+   ssh root@aws 'mkdir /root/restore && mount -o ro,noload /dev/nvme1n1p1 /root/restore'
+   ```
+
+   An application's data is then in
+   `/root/restore/var/lib/docker/volumes/<app>_data/_data`. **Without a
+   snapshot**, or when a `make backup ROOT=root@aws` archive is newer, open
+   the newest archive instead; its data is in `/root/restore/data/<app>`, and
+   it holds no secrets (step 5 above):
+
+   ```sh
+   f=$(ls -1t ~/Backups/aws/aws-*.tgz.cms | head -n 1)
+   /usr/bin/openssl cms -decrypt -binary -inform DER -inkey backup-key.pem -in "$f" \
+       | ssh root@aws '(umask 077 && cat > /root/backup.tgz)'
+   ssh root@aws 'mkdir /root/restore && tar -xzf /root/backup.tgz -C /root/restore'
+   ```
+
+   With neither, write the site files again from the list of names, and let
+   Caddy ask for certificates.
+3. `/opt` and each application: `ssh root@aws 'cp -a /root/restore/opt/. /opt/'`,
+   then step 8 above, with `andygeiss@aws` and `root@aws`, and the data
+   path from step 2 in place of `/root/restore/data/<app>`.
+4. The proxy: step 9 above, with `andygeiss@aws` and `root@aws`. Caddy has
+   not run on this host yet, so `create` makes its container and volume, and
+   the certificates are in place before it first starts.
+5. [aws.md](aws.md), step 10: every A record names the new `PublicIp`.
+6. `make verify-host ROOT=root@aws KIND=aws`.
+7. Clean up. The scratch volume, if you made one, and `/root/restore`, which
+   hold every secret:
+
+   ```sh
+   ssh root@aws 'umount /root/restore 2> /dev/null; rm -rf /root/restore /root/backup.tgz'
+   aws ec2 detach-volume --volume-id <volume> && aws ec2 wait volume-available --volume-ids <volume>
+   aws ec2 delete-volume --volume-id <volume>    # the volume step 2 made
+   ```
+
+8. The lost stack: [aws.md](aws.md), "Tear it down". Its bucket is the new
+   stack's now, so keep it. Delete its snapshots only now, once every
+   application answers with its data back: until then they may be the
+   newest copy.
 
 ## Rehearse it
 
