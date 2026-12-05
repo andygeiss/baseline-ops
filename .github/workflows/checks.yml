@@ -1,7 +1,8 @@
 name: checks
 
 # The files here that templates.yml and claude-sandbox.yml do not build: the
-# shell scripts, the proxy's Caddyfile, and the three compose files. Each check
+# shell scripts, the proxy's Caddyfile, the compose files, and the AWS host's
+# CloudFormation template. Each check
 # needs only a little context invented on the runner, such as a site file, an
 # image tag, or an empty secret. That context is written inline, where a
 # reviewer sees it next to the check.
@@ -67,3 +68,21 @@ jobs:
           echo IMAGE_TAG=v0.0.0 > "$app/.env"
           (cd "$app" && docker compose config --quiet)
           docker compose -f caddy/compose.yaml config --quiet
+
+  cloudformation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # cfn-lint reads the template against CloudFormation's own resource
+      # schemas, for the region the host runs in, and stops at a property
+      # spelled wrong, a value of the wrong type, or a reference to nothing.
+      # It needs no AWS account. Exact, as VERSIONS.md says: a new rule fails
+      # a pull request only after an edit someone reads.
+      - name: cfn-lint
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/cfn"
+          "$RUNNER_TEMP/cfn/bin/pip" install -q cfn-lint==1.61.0
+          "$RUNNER_TEMP/cfn/bin/cfn-lint" --version
+          "$RUNNER_TEMP/cfn/bin/cfn-lint" --regions eu-north-1 -- aws/*.yaml
