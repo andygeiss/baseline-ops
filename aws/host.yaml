@@ -1,0 +1,393 @@
+# One production host on AWS: an EC2 instance that runs the same stack as
+# vserver — Docker Compose, the one Caddy, SQLite, Litestream — and everything
+# it needs around it. servers/aws.md says what each part is for, and
+# runbooks/aws.md puts it up with `make aws-stack`.
+#
+# Nothing here names an account, a domain, or a secret. The parameters do,
+# from a file you keep outside this repository. The region is the one the
+# stack is created in: eu-north-1, unless you say otherwise.
+#
+# What it makes:
+#   - a VPC with one public subnet, and a security group that lets in 80 and
+#     443 and nothing else: ssh rides Session Manager, which needs no port
+#   - the instance: Graviton, Ubuntu 26.04 LTS, IMDSv2 only, an encrypted gp3
+#     root volume, termination protection, and an Elastic IP
+#   - its role: Session Manager, Bedrock through one family of inference
+#     profiles, and the Litestream prefix of one bucket. No long-term key
+#     exists anywhere
+#   - the Litestream bucket, kept when the stack is deleted
+#   - a daily snapshot of the root volume, the newest seven kept
+AWSTemplateFormatVersion: "2010-09-09"
+Description: One production host - EC2, Caddy, Compose, Litestream to S3, SSH over Session Manager (baseline-ops aws/host.yaml)
+
+Parameters:
+  HostName:
+    Type: String
+    Default: prod
+    AllowedPattern: "^[a-z][a-z0-9-]{0,30}$"
+    Description: The host's name - its hostname, and the Name tag of everything here.
+
+  InstanceType:
+    Type: String
+    Default: t4g.medium
+    # Graviton only: the image is arm64, and an x86 type would not boot it.
+    AllowedPattern: "^[a-z]+[0-9]+g[a-z]*\\.[0-9a-z]+$"
+    Description: A Graviton (arm64) type, such as t4g.medium or m8g.large.
+
+  AmiParameter:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/26.04/stable/current/arm64/hvm/ebs-gp3/ami-id
+    Description: >-
+      Canonical's public SSM parameter for the image. Pin the serial in place of
+      "current" in your parameters file: the image is read again on every
+      update, and a new one replaces the instance (runbooks/aws.md).
+
+  RootVolumeSize:
+    Type: Number
+    Default: 30
+    MinValue: 16
+    MaxValue: 1024
+    Description: The root volume in GiB, gp3, encrypted. It can grow later, never shrink.
+
+  DeployPublicKey:
+    Type: String
+    AllowedPattern: "^(ssh-ed25519|sk-ssh-ed25519@openssh\\.com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh\\.com) [A-Za-z0-9+/=]+( [^\"\\\\]*)?$"
+    Description: >-
+      Your ssh public key, one line. It goes to the deploy account, andygeiss,
+      and to root, as on vserver. Read at first boot only: change keys on the
+      host afterwards, not here.
+
+  BedrockProfilePrefix:
+    Type: String
+    Default: eu.anthropic.
+    Description: >-
+      The inference profiles the host may call, by prefix, in this region and
+      account. eu.anthropic. keeps every request in the EU. Empty: no Bedrock.
+
+  BedrockModelPrefix:
+    Type: String
+    Default: anthropic.
+    Description: The foundation models behind those profiles, by prefix. Reachable only through a profile above.
+
+  LitestreamPrefix:
+    Type: String
+    Default: litestream/
+    AllowedPattern: "^[a-z0-9][a-z0-9/_-]*/$"
+    Description: The key prefix in the bucket that Litestream writes, ending in a slash. The host can reach nothing else there.
+
+  ExistingBucket:
+    Type: String
+    Default: ""
+    Description: >-
+      Empty for a new bucket. A rebuild names the bucket a lost host's stack
+      left behind, so the new host restores from it (runbooks/rebuild.md).
+
+  NoncurrentDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Days a replaced or deleted object version stays in the bucket - how far back a mistake can be undone.
+
+  SnapshotRetain:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 1000
+    Description: Daily snapshots of the root volume to keep.
+
+  VpcCidr:
+    Type: String
+    Default: 10.80.0.0/16
+    AllowedPattern: "^([0-9]{1,3}\\.){3}[0-9]{1,3}/(1[6-9]|2[0-4])$"
+    Description: The VPC's addresses. The subnet takes the first /24.
+
+Conditions:
+  CreateBucket: !Equals [!Ref ExistingBucket, ""]
+  HasBedrock: !Not [!Equals [!Ref BedrockProfilePrefix, ""]]
+
+Resources:
+  # ----------------------------------------------------------------- network
+
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true      # the VPC's resolver, which the host uses for DNS
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 1, 8]]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      # The instance needs an address before the Elastic IP is attached, so
+      # its first boot reaches Session Manager. The Elastic IP replaces it.
+      MapPublicIpOnLaunch: true
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  # 80 and 443 in, and nothing else: not 22. ssh reaches the host through
+  # Session Manager, which the instance's agent opens from the inside.
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub ${HostName} - 80 and 443 in, nothing else
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: ACME challenge and the redirect to HTTPS}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS}
+        - {IpProtocol: udp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTP/3}
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  # ---------------------------------------------------------------- the host
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: !Sub ${HostName} - Session Manager, Bedrock, and the Litestream prefix
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: !Sub "ec2.${AWS::URLSuffix}"}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - !If
+          - HasBedrock
+          - PolicyName: bedrock
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                # The profiles, in this region and account.
+                - Sid: Profiles
+                  Effect: Allow
+                  Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                  Resource: !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockProfilePrefix}*
+                # The models behind them, in whichever region the profile
+                # routes to — and only through such a profile, so a direct
+                # call to a model outside the EU is refused.
+                - Sid: ModelsThroughProfiles
+                  Effect: Allow
+                  Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                  Resource: !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockModelPrefix}*
+                  Condition:
+                    StringLike:
+                      bedrock:InferenceProfileArn: !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockProfilePrefix}*
+          - !Ref AWS::NoValue
+        - PolicyName: litestream
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Objects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub
+                  - arn:${AWS::Partition}:s3:::${Name}/${LitestreamPrefix}*
+                  - Name: !If [CreateBucket, !Ref Bucket, !Ref ExistingBucket]
+              - Sid: List
+                Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !Sub
+                  - arn:${AWS::Partition}:s3:::${Name}
+                  - Name: !If [CreateBucket, !Ref Bucket, !Ref ExistingBucket]
+                Condition:
+                  StringLike:
+                    s3:prefix: [!Sub "${LitestreamPrefix}*"]
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref AmiParameter
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref SecurityGroup]
+      DisableApiTermination: true
+      # IMDSv2 only: a token first, so a request a container is tricked into
+      # sending cannot read the role's credentials. Hop limit 2, because a
+      # container's request crosses the Docker bridge, one hop more than the
+      # host's: at 1 the token never reaches it, and Litestream and the AWS
+      # SDK find no credentials.
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref RootVolumeSize
+            Encrypted: true
+            DeleteOnTermination: true   # the snapshots outlive it
+      # The Backup tag is what the snapshot policy below looks for.
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - {Key: Name, Value: !Ref HostName}
+        - {Key: Backup, Value: !Ref AWS::StackName}
+      # First boot only. No `default` user, so no `ubuntu` with sudo and no
+      # password. root gets the key because the make targets log in as root,
+      # as on vserver; sshd itself is reachable only through Session Manager.
+      UserData:
+        Fn::Base64: !Sub |
+          #cloud-config
+          hostname: ${HostName}
+          timezone: Europe/Berlin
+          ssh_pwauth: false
+          disable_root: false
+          ssh_authorized_keys:
+            - "${DeployPublicKey}"
+          users:
+            - name: andygeiss
+              groups: [sudo]
+              shell: /bin/bash
+              lock_passwd: true
+              ssh_authorized_keys:
+                - "${DeployPublicKey}"
+
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    DependsOn: GatewayAttachment
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Instance
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  # --------------------------------------------------------------- the data
+
+  # Litestream's replicas. Kept when the stack goes: the data outlives the
+  # host, and a rebuild names this bucket in ExistingBucket.
+  Bucket:
+    Type: AWS::S3::Bucket
+    Condition: CreateBucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      LifecycleConfiguration:
+        Rules:
+          # Litestream deletes old files itself; versioning keeps each one
+          # for NoncurrentDays more, then this lets it go.
+          - Id: noncurrent
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: !Ref NoncurrentDays}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}
+          - Id: delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+      Tags: [{Key: Name, Value: !Ref HostName}]
+
+  # Plain HTTP to the bucket is refused, whoever asks.
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: CreateBucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition:
+              Bool: {aws:SecureTransport: "false"}
+
+  # A snapshot of the root volume every day at 01:00 UTC, before the 04:00
+  # reboot in Berlin. Crash-consistent: SQLite in WAL mode opens such a copy as
+  # it would after a power cut.
+  SnapshotRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: !Sub ${HostName} - Data Lifecycle Manager snapshots
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: dlm.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole
+
+  SnapshotPolicy:
+    Type: AWS::DLM::LifecyclePolicy
+    Properties:
+      Description: !Sub ${HostName} daily root volume snapshot
+      State: ENABLED
+      ExecutionRoleArn: !GetAtt SnapshotRole.Arn
+      PolicyDetails:
+        PolicyType: EBS_SNAPSHOT_MANAGEMENT
+        ResourceTypes: [VOLUME]
+        TargetTags: [{Key: Backup, Value: !Ref AWS::StackName}]
+        Schedules:
+          - Name: daily
+            CopyTags: true
+            CreateRule: {Interval: 24, IntervalUnit: HOURS, Times: ["01:00"]}
+            RetainRule: {Count: !Ref SnapshotRetain}
+
+Outputs:
+  InstanceId:
+    Description: The host, as Session Manager and ssh's HostName know it
+    Value: !Ref Instance
+  PublicIp:
+    Description: The Elastic IP - every site's A record
+    Value: !Ref ElasticIp
+  BucketName:
+    Description: Litestream's bucket
+    Value: !If [CreateBucket, !Ref Bucket, !Ref ExistingBucket]
+  RoleName:
+    Description: The instance's role
+    Value: !Ref InstanceRole
