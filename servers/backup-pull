@@ -25,6 +25,7 @@ here=$(cd "$(dirname "$0")" && pwd) || exit 1
 root=${ROOT:-root@vserver}
 dir=${BACKUP_DIR:-$HOME/Backups/vserver}
 keep=${BACKUP_KEEP:-7}
+name=${BACKUP_NAME:-vserver}   # each archive's prefix: one per server, so two never share a count
 ping_file=${BACKUP_PING_FILE:-$HOME/.config/vserver-backup/ping.url}
 recipient=${BACKUP_RECIPIENT:-$HOME/.config/vserver-backup/recipient.pem}
 plain=
@@ -47,7 +48,7 @@ pull() {
 	set -- "$root"
 	[ -t 0 ] || set -- -o BatchMode=yes "$@"
 
-	f=$dir/vserver-$(date -u +%Y%m%dT%H%M%SZ).tgz.cms
+	f=$dir/$name-$(date -u +%Y%m%dT%H%M%SZ).tgz.cms
 	plain=$(umask 077 && mktemp "$dir/.plain.XXXXXX") || return 1
 	{ ssh "$@" sh -s < "$here/backup" > "$plain" &&
 		tar -tzf "$plain" | grep -q '^opt/caddy/sites/' &&
@@ -59,8 +60,8 @@ pull() {
 		return 1
 	}
 	rm -f "$plain"
-	# The archives from before encryption, vserver-*.tgz, go by the same count.
-	ls -1t "$dir"/vserver-*.tgz "$dir"/vserver-*.tgz.cms 2> /dev/null | tail -n +$((keep + 1)) | xargs rm -f --
+	# The archives from before encryption, <name>-*.tgz, go by the same count.
+	ls -1t "$dir/$name"-*.tgz "$dir/$name"-*.tgz.cms 2> /dev/null | tail -n +$((keep + 1)) | xargs rm -f --
 }
 
 errors=$(mktemp) || exit 1

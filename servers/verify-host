@@ -1,15 +1,26 @@
 #!/bin/sh
-# Checks the server against servers/vserver.md, and changes nothing. `make
-# verify-host` in this repository runs it over ssh, as root, from stdin, so it
-# never lands on the server. Every line it prints is one claim the document
-# makes, marked ok or FAIL, and any FAIL makes it exit 1.
+# Checks the server against its document, and changes nothing: vserver against
+# servers/vserver.md, a host on AWS against servers/aws.md. `make verify-host`
+# in this repository runs it over ssh, as root, from stdin, so it never lands
+# on the server. Every line it prints is one claim the document makes, marked
+# ok or FAIL, and any FAIL makes it exit 1.
 #
-#   verify-host <docker engine version> <docker compose version>
+#   verify-host <docker engine version> <docker compose version> [vserver|aws]
 #
 # The Makefile reads both versions from VERSIONS.md, so they live in one place.
+# Without the third argument, the machine says which it is: an EC2 instance
+# names "Amazon EC2" in the firmware's vendor field, and vserver does not.
+# `make verify-host KIND=aws` names it outright.
 set -u
 
-engine=$1 compose=$2
+engine=$1 compose=$2 kind=${3:-}
+if [ -z "$kind" ]; then
+	if grep -qx 'Amazon EC2' /sys/class/dmi/id/sys_vendor 2> /dev/null; then kind=aws; else kind=vserver; fi
+fi
+case $kind in
+vserver | aws) echo "--    checked against servers/$kind.md" ;;
+*) echo "verify-host: kind \"$kind\" — want vserver or aws" >&2; exit 2 ;;
+esac
 failures=0
 
 check() {
@@ -30,11 +41,14 @@ check "sshd: password authentication off" sshd_says 'passwordauthentication no'
 check "sshd: keyboard-interactive off" sshd_says 'kbdinteractiveauthentication no'
 check "sshd: root by key only" sh -c 'sshd -T | grep -qxE "permitrootlogin (prohibit-password|without-password|no)"'
 
-# Tunnels from the house: the four settings of 10-tunnel.conf.
-check "sshd: GatewayPorts clientspecified" sshd_says 'gatewayports clientspecified'
-check "sshd: ClientAliveInterval 30" sshd_says 'clientaliveinterval 30'
-check "sshd: ClientAliveCountMax 3" sshd_says 'clientalivecountmax 3'
-check "sshd: no Unix socket forwarding" sshd_says 'allowstreamlocalforwarding no'
+# Tunnels from the house: the four settings of 10-tunnel.conf. vserver only:
+# no house machine reaches the AWS host.
+if [ "$kind" = vserver ]; then
+	check "sshd: GatewayPorts clientspecified" sshd_says 'gatewayports clientspecified'
+	check "sshd: ClientAliveInterval 30" sshd_says 'clientaliveinterval 30'
+	check "sshd: ClientAliveCountMax 3" sshd_says 'clientalivecountmax 3'
+	check "sshd: no Unix socket forwarding" sshd_says 'allowstreamlocalforwarding no'
+fi
 
 # Membership in docker is root on this host, so it has exactly one member.
 check "docker group: andygeiss and nobody else" \
@@ -52,23 +66,48 @@ check "only caddy publishes a public port" sh -c '
 	! docker ps --format "{{.Names}} {{.Ports}}" |
 		grep -v "^caddy-caddy-1 " | grep -E "(0\.0\.0\.0|\[::\]|:::)[0-9]*:"'
 
-# Limits on what one address may open, and the house's way out.
+# Limits on what one address may open.
 check "conn-limits active" systemctl is-active conn-limits
 check "conn-limits: connlimit and hashlimit in DOCKER-USER, IPv4" \
 	sh -c 'iptables -S DOCKER-USER | grep -q connlimit && iptables -S DOCKER-USER | grep -q hashlimit'
 check "conn-limits: connlimit and hashlimit in DOCKER-USER, IPv6" \
 	sh -c 'ip6tables -S DOCKER-USER | grep -q connlimit && ip6tables -S DOCKER-USER | grep -q hashlimit'
-check "wg-exit active" systemctl is-active wg-exit
-check "wg-exit: the house's NAT" sh -c 'iptables -t nat -S POSTROUTING | grep -q -- "-s 10.77.0.0/24 -o eth0 -j MASQUERADE"'
-check "wg-exit: the MSS clamp" sh -c 'iptables -t mangle -S FORWARD | grep -q TCPMSS'
-check "wg0 has a peer" sh -c 'wg show wg0 peers | grep -q .'
 
-# Names and packages.
-check "resolved: Quad9 from 10-upstream.conf" \
-	grep -qx "DNS=9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9" /etc/systemd/resolved.conf.d/10-upstream.conf
+if [ "$kind" = vserver ]; then
+	# The house's way out.
+	check "wg-exit active" systemctl is-active wg-exit
+	check "wg-exit: the house's NAT" sh -c 'iptables -t nat -S POSTROUTING | grep -q -- "-s 10.77.0.0/24 -o eth0 -j MASQUERADE"'
+	check "wg-exit: the MSS clamp" sh -c 'iptables -t mangle -S FORWARD | grep -q TCPMSS'
+	check "wg0 has a peer" sh -c 'wg show wg0 peers | grep -q .'
+
+	# Names and packages: Quad9, and no country mirror.
+	check "resolved: Quad9 from 10-upstream.conf" \
+		grep -qx "DNS=9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9" /etc/systemd/resolved.conf.d/10-upstream.conf
+	check "apt: no country mirror" \
+		sh -c '! grep -qE "^URIs:.*//[a-z]{2}\.archive\.ubuntu\.com" /etc/apt/sources.list.d/ubuntu.sources'
+else
+	# Reaching it: Session Manager's agent is what ssh rides. Ubuntu's image
+	# ships it as a snap.
+	check "Session Manager's agent active" systemctl is-active snap.amazon-ssm-agent.amazon-ssm-agent
+	check "no WireGuard: wg-exit not installed" sh -c '! systemctl is-enabled --quiet wg-exit 2> /dev/null'
+
+	# The role's credentials: IMDSv2 only, so a request without a token is
+	# refused, and one with a token finds the role.
+	check "IMDS: a request without a token is refused (401)" sh -c '
+		[ "$(curl -s -m 2 -o /dev/null -w "%{http_code}" http://169.254.169.254/latest/meta-data/)" = 401 ]'
+	check "IMDS: the instance has a role" sh -c '
+		t=$(curl -fs -m 2 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) &&
+		curl -fs -m 2 -H "X-aws-ec2-metadata-token: $t" http://169.254.169.254/latest/meta-data/iam/security-credentials/ | grep -q .'
+
+	# Names and packages: the VPC's resolver from DHCP, and Canonical's
+	# mirror in this region. No 10-upstream.conf here.
+	check "resolved: a DNS server from DHCP, no 10-upstream.conf" sh -c '
+		[ ! -e /etc/systemd/resolved.conf.d/10-upstream.conf ] && resolvectl dns | grep -qE ": [0-9a-f.:]+"'
+	# arm64 lives on ports.ubuntu.com, so the mirror is <region>.ec2.ports.
+	check "apt: Canonical's EC2 mirror, or ports or archive.ubuntu.com" \
+		grep -qE "^URIs:.*//([a-z0-9-]+\.ec2\.)?(ports|archive)\.ubuntu\.com" /etc/apt/sources.list.d/ubuntu.sources
+fi
 check "the host resolves a name" getent hosts archive.ubuntu.com
-check "apt: no country mirror" \
-	sh -c '! grep -qE "^URIs:.*//[a-z]{2}\.archive\.ubuntu\.com" /etc/apt/sources.list.d/ubuntu.sources'
 
 # Updates and the nightly reboot.
 check "unattended-upgrades runs daily" sh -c 'apt-config dump | grep -qx "APT::Periodic::Unattended-Upgrade \"1\";"'

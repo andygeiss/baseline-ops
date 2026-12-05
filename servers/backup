@@ -21,9 +21,15 @@ cd / || exit 1
 # the Mac Studio's tunnel included, refuses it. A file missing here fails the
 # backup, which is the point: each one is needed for a rebuild.
 set -- opt \
-	etc/systemd/network/wg0.key etc/systemd/network/50-wg0.netdev.d \
 	etc/health-check.url home/andygeiss/.ssh/authorized_keys etc/ssh/ssh_host_*_key etc/ssh/ssh_host_*_key.pub \
 	var/lib/docker/volumes/caddy_caddy_data
+
+# wg0's files exactly where the house's way out is set up: on vserver, where
+# `make wg-exit` enabled its unit, a missing key fails the backup as any file
+# above does. A host without it, such as the one on AWS, has none to keep.
+if systemctl is-enabled --quiet wg-exit 2> /dev/null; then
+	set -- "$@" etc/systemd/network/wg0.key etc/systemd/network/50-wg0.netdev.d
+fi
 
 # Each application's data, copied cold, as a deploy's snapshot is: stopped, so
 # the database and its WAL are one consistent state. An application is what
