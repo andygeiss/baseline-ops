@@ -17,6 +17,10 @@
 #     exists anywhere
 #   - the Litestream bucket, kept when the stack is deleted
 #   - a daily snapshot of the root volume, the newest seven kept
+#
+# Every copy of the data lives seven days by default, no longer: the
+# snapshots, and the bucket's old versions. servers/aws.md, "How long deleted
+# data survives", says why that is a parameter and not a constant.
 AWSTemplateFormatVersion: "2010-09-09"
 Description: One production host - EC2, Caddy, Compose, Litestream to S3, SSH over Session Manager (baseline-ops aws/host.yaml)
 
@@ -84,16 +88,21 @@ Parameters:
 
   NoncurrentDays:
     Type: Number
-    Default: 30
+    Default: 7
     MinValue: 1
-    Description: Days a replaced or deleted object version stays in the bucket - how far back a mistake can be undone.
+    Description: >-
+      Days a replaced or deleted object version stays in the bucket. With
+      SnapshotRetain and Litestream's snapshot.retention, it bounds how long
+      deleted data survives: at or below any deletion promise.
 
   SnapshotRetain:
     Type: Number
     Default: 7
     MinValue: 1
     MaxValue: 1000
-    Description: Daily snapshots of the root volume to keep.
+    Description: >-
+      Daily snapshots of the root volume to keep, which is also the days a
+      deleted row survives in one. At or below any deletion promise.
 
   VpcCidr:
     Type: String
@@ -317,11 +326,12 @@ Resources:
       LifecycleConfiguration:
         Rules:
           # Litestream deletes old files itself; versioning keeps each one
-          # for NoncurrentDays more, then this lets it go.
+          # for NoncurrentDays more, then this lets it go. A deleted row
+          # survives here at most that long after Litestream drops it.
           - Id: noncurrent
             Status: Enabled
             NoncurrentVersionExpiration: {NoncurrentDays: !Ref NoncurrentDays}
-            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 7}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}
           - Id: delete-markers
             Status: Enabled
             ExpiredObjectDeleteMarker: true
