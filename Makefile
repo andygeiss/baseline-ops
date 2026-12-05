@@ -3,7 +3,8 @@
 # rest set up or check a machine rather than build anything: `sshd-hardening`,
 # `sshd-tunnel`, `upstreams`, `conn-limits`, `auto-reboot`, `wg-exit`, `wg-house`,
 # `health-check` and `verify-host` on the server, `omlx-tunnel` on the house
-# machine, `backup`, `backup-daily` and `claude-sandbox` on the Mac you work on —
+# machine, `backup`, `backup-daily` and `claude-sandbox` on the Mac you work on,
+# and `aws-stack` and `aws-ssh-config` against an AWS account —
 # each a line that must be typed exactly, so it is not typed. `install` is the
 # first target: a bare `make` installs.
 
@@ -11,10 +12,12 @@ SKILL_DIR = $(HOME)/.claude/skills/engineering-operations
 
 # Host setup only. Every runbook uses the deploy account; root is for the
 # few things that change sshd or install a package. Override per run:
-# make sshd-tunnel ROOT=root@other-host
+# make sshd-tunnel ROOT=root@other-host. The AWS host is one such other host,
+# reached by the name its ssh config block gives it: make verify-host
+# ROOT=root@aws (servers/aws.md, "Reaching it").
 ROOT = root@vserver
 
-.PHONY: auto-reboot backup backup-daily backup-daily-stop claude-sandbox conn-limits health-check install omlx-tunnel omlx-tunnel-stop sshd-hardening sshd-tunnel uninstall upstreams verify-host wg-exit wg-house
+.PHONY: auto-reboot aws-ssh-config aws-stack backup backup-daily backup-daily-stop claude-sandbox conn-limits health-check install omlx-tunnel omlx-tunnel-stop sshd-hardening sshd-tunnel uninstall upstreams verify-host wg-exit wg-house
 
 # Symlink, not copy: the repo stays the single source of truth and
 # `git pull` is the update mechanism. Neither target ever removes anything
@@ -56,13 +59,14 @@ sshd-tunnel:
 # published ports (servers/vserver.md, "Limits on what one address may open").
 # The rules go in a script rather than this line, because there are four of them
 # and they have to survive a reboot; the unit runs the script after Docker,
-# which is what creates the chain. Runs twice safely: the script inserts only a
-# rule that is missing, and the last line prints the rules the kernel actually
-# has.
+# which is what creates the chain, and once the network is up, because the
+# script guards the interface the default route leaves by. Runs twice safely:
+# the script inserts only a rule that is missing, and the last line prints the
+# rules the kernel actually has.
 conn-limits:
 	scp servers/conn-limits $(ROOT):/usr/local/sbin/conn-limits
 	ssh $(ROOT) 'chmod 0755 /usr/local/sbin/conn-limits && sh -n /usr/local/sbin/conn-limits'
-	ssh $(ROOT) 'printf "%s\n" "[Unit]" "Description=Per-address connection limits on :443" "After=docker.service" "Requires=docker.service" "" "[Service]" "Type=oneshot" "RemainAfterExit=yes" "ExecStart=/usr/local/sbin/conn-limits" "" "[Install]" "WantedBy=multi-user.target" > /etc/systemd/system/conn-limits.service'
+	ssh $(ROOT) 'printf "%s\n" "[Unit]" "Description=Per-address connection limits on :443" "After=docker.service network-online.target" "Wants=network-online.target" "Requires=docker.service" "" "[Service]" "Type=oneshot" "RemainAfterExit=yes" "ExecStart=/usr/local/sbin/conn-limits" "" "[Install]" "WantedBy=multi-user.target" > /etc/systemd/system/conn-limits.service'
 	ssh $(ROOT) 'systemctl daemon-reload && systemctl enable --now conn-limits && iptables -S DOCKER-USER && ip6tables -S DOCKER-USER'
 
 # Where the host gets names and packages (servers/vserver.md, "Names and
@@ -149,8 +153,11 @@ health-check:
 # the Mac's half: it refuses without FileVault and without the certificate it
 # encrypts to ($(BACKUP_CERT)), keeps the newest 7, and pings
 # the backup's dead man's switch when $(BACKUP_PING) exists. Run it as often
-# as you like.
+# as you like. Another server is ROOT, BACKUP_NAME, BACKUP_DIR and BACKUP_PING
+# together, so its archives keep a count of their own and never ping vserver's
+# check (servers/aws.md, "Backups").
 BACKUP_AGENT = com.andygeiss.vserver-backup
+BACKUP_NAME  = vserver
 BACKUP_HOME  = $(HOME)/.local/share/vserver-backup
 BACKUP_PING  = $(HOME)/.config/vserver-backup/ping.url
 BACKUP_CERT  = $(HOME)/.config/vserver-backup/recipient.pem
@@ -159,7 +166,7 @@ BACKUP_PLIST = $(HOME)/Library/LaunchAgents/$(BACKUP_AGENT).plist
 
 backup:
 	sh -n servers/backup-pull
-	ROOT='$(ROOT)' BACKUP_PING_FILE='$(BACKUP_PING)' BACKUP_RECIPIENT='$(BACKUP_CERT)' BACKUP_DIR='$(BACKUP_DIR)' sh servers/backup-pull
+	ROOT='$(ROOT)' BACKUP_NAME='$(BACKUP_NAME)' BACKUP_PING_FILE='$(BACKUP_PING)' BACKUP_RECIPIENT='$(BACKUP_CERT)' BACKUP_DIR='$(BACKUP_DIR)' sh servers/backup-pull
 
 # The same backup every night at 02:30, from launchd, so it no longer waits for
 # you to remember it. The files are copied, as claude-sandbox's are, never
@@ -197,13 +204,16 @@ backup-daily-stop:
 # claim the document makes that a command can answer, one line each, ok or
 # FAIL. The script runs from stdin, as wg-house does, and takes Docker's
 # versions from VERSIONS.md, so neither lives in two places. Run it after any
-# change to the server, after a rebuild, and as the quarterly re-verify.
+# change to the server, after a rebuild, and as the quarterly re-verify. KIND
+# names the document to check against, vserver or aws; empty, the machine says.
+KIND =
+
 verify-host:
 	sh -n servers/verify-host
 	ssh $(ROOT) sh -s -- \
 		"$$(sed -n 's/^| Docker Engine | \*\*\([^*]*\)\*\*.*/\1/p' VERSIONS.md)" \
 		"$$(sed -n 's/^| Docker Compose | \*\*\([^*]*\)\*\*.*/\1/p' VERSIONS.md)" \
-		< servers/verify-host
+		$(KIND) < servers/verify-host
 
 # The house side of the oMLX tunnel: a launchd agent that keeps one `ssh -R`
 # open, so the proxy — and any container on the server — reaches the model host
@@ -261,3 +271,50 @@ claude-sandbox:
 	install -m 0755 claude-sandbox/claude-sandbox '$(SANDBOX_DIR)/'
 	ln -sf '$(SANDBOX_DIR)/claude-sandbox' '$(HOME)/.local/bin/claude-sandbox'
 	v=$$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' claude-sandbox/Containerfile) && podman --connection $(SANDBOX_CONN) build --pull -t "localhost/claude-sandbox:$$v" '$(SANDBOX_DIR)' && podman --connection $(SANDBOX_CONN) run --rm "localhost/claude-sandbox:$$v" claude --version
+
+# The production host on AWS: one CloudFormation stack from aws/host.yaml
+# (servers/aws.md, runbooks/aws.md). STACK names it, and PARAMS is a JSON file
+# of "Key=Value" strings that you keep outside this repository, because it
+# names your key and your choices. The AWS CLI finds its credentials as it
+# always does: AWS_PROFILE, after `aws login`. Creates the stack, or updates it
+# to what the template and the file say now, and does nothing when they agree.
+# Then it turns the stack's termination protection on and prints the outputs.
+# Runs twice safely: CloudFormation changes only what differs. An image that
+# changed replaces the instance, and the new one starts empty — so the file
+# pins the image (runbooks/aws.md, "Pin the image").
+AWS_REGION ?= eu-north-1
+AWS_HOST   = aws
+
+aws-stack:
+	test -n '$(STACK)' && test -s '$(PARAMS)' || { echo "usage: make aws-stack STACK=<name> PARAMS=<file outside this repository>" >&2; exit 1; }
+	aws cloudformation deploy --region '$(AWS_REGION)' --stack-name '$(STACK)' \
+		--template-file aws/host.yaml --parameter-overrides 'file://$(abspath $(PARAMS))' \
+		--capabilities CAPABILITY_IAM --no-fail-on-empty-changeset
+	aws cloudformation update-termination-protection --region '$(AWS_REGION)' --stack-name '$(STACK)' \
+		--enable-termination-protection > /dev/null
+	aws cloudformation describe-stacks --region '$(AWS_REGION)' --stack-name '$(STACK)' \
+		--query 'Stacks[0].Outputs[].[OutputKey,OutputValue]' --output text
+
+# Prints the ssh config block that reaches the stack's instance through
+# Session Manager, under the name $(AWS_HOST) (servers/aws.md, "Reaching it").
+# It writes nothing: append it yourself, once, with
+# make aws-ssh-config STACK=<name> >> ~/.ssh/config. The ProxyCommand names the
+# region, and the profile when AWS_PROFILE is set, so ssh finds both without a
+# shell that exported them. ControlMaster keeps one session open for ten
+# minutes, so a make target's many ssh calls start Session Manager once.
+aws-ssh-config:
+	@test -n '$(STACK)' || { echo "usage: make aws-ssh-config STACK=<name>" >&2; exit 1; }
+	@id=$$(aws cloudformation describe-stacks --region '$(AWS_REGION)' --stack-name '$(STACK)' \
+		--query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text) && \
+	printf '%s\n' \
+		'' \
+		"# $(STACK), on AWS: ssh over Session Manager, servers/aws.md" \
+		'Host $(AWS_HOST)' \
+		"    HostName $$id" \
+		'    User andygeiss' \
+		'    IdentityFile ~/.ssh/id_ed25519' \
+		'    IdentitiesOnly yes' \
+		'    ControlMaster auto' \
+		'    ControlPath ~/.ssh/cm-%C' \
+		'    ControlPersist 10m' \
+		"    ProxyCommand sh -c \"aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p --region $(AWS_REGION)$${AWS_PROFILE:+ --profile $$AWS_PROFILE}\""
