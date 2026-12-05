@@ -14,7 +14,9 @@ and in the baseline when it changes the code:
 | "Which proxy terminates TLS, and where do its certificates live?" | here |
 
 - **Last verified:** 2026-12-02
-- **Servers:** one — `vserver`. Everything here is written for it.
+- **Servers:** two — `vserver` (development, the house) and `aws`
+  (production). Everything here is written for vserver, and
+  [servers/aws.md](servers/aws.md) says what differs on the other.
 - **Format:** Markdown, plus the templates every application copies, one
   script the server runs, and the sandbox Claude Code runs in on the Mac. No
   application code.
@@ -23,8 +25,10 @@ and in the baseline when it changes the code:
 
 1. **Find the runbook** for what you are doing in [`runbooks/`](runbooks/).
    Follow it top to bottom; do not improvise a step.
-2. **Read [`servers/vserver.md`](servers/vserver.md)** before touching the
-   machine for the first time. It says what is installed and why.
+2. **Read the server's document** before touching the machine for the first
+   time: [`servers/vserver.md`](servers/vserver.md) for development,
+   [`servers/aws.md`](servers/aws.md) for production. Each says what is
+   installed and why.
 3. **Check [`VERSIONS.md`](VERSIONS.md)** for every image and package version.
    If your training data says something newer exists, this file still wins —
    flag the discrepancy instead of upgrading silently.
@@ -60,6 +64,8 @@ make omlx-tunnel    # on the house Mac: hold the oMLX tunnel open, across reboot
 make backup         # on the Mac you work on, any time: the server's own state and the apps' data, copied onto the Mac
 make backup-daily   # on the Mac you work on: the same backup every night, and an alert when one fails or none comes
 make claude-sandbox # on the Mac you work on: Claude Code in a sandbox that sees one directory and two skills
+make aws-stack      # on the Mac, against AWS: create or update the production host from aws/host.yaml
+make aws-ssh-config # on the Mac, against AWS: print the ssh block that reaches that host over Session Manager
 ```
 
 None of these targets is an application's. Each is named below rather than
@@ -89,6 +95,14 @@ counted, so a new one cannot make the list wrong:
   server's own state back" and "Get an application's data back", is the way
   back. `backup-daily` runs it every night from launchd, from a copy
   rather than this checkout, for the same reason `claude-sandbox` copies.
+- `aws-stack` and `aws-ssh-config` talk to an AWS account, not to a server:
+  the first makes the production host from one CloudFormation template, with
+  parameters from a file you keep outside this public repository, and the
+  second prints the ssh block that reaches it
+  ([runbooks/aws.md](runbooks/aws.md)). Every target above that takes `ROOT`
+  then reaches that host too, as `ROOT=root@aws`, except the ones for the
+  house: [servers/aws.md](servers/aws.md), "What vserver has and this host
+  does not".
 - `claude-sandbox` sets up the Mac you work on, not a server: it installs the
   sandbox Claude Code runs in there
   ([runbooks/claude-sandbox.md](runbooks/claude-sandbox.md)). Unlike `make
@@ -105,9 +119,11 @@ yet — the steps have not run twice.
 ```
 baseline-ops/
 ├── .github/workflows/
-│   ├── checks.yml              ← shellcheck, caddy validate, docker compose config
+│   ├── checks.yml              ← shellcheck, caddy validate, docker compose config, cfn-lint
 │   ├── claude-sandbox.yml      ← builds claude-sandbox/Containerfile on arm64, like the Mac; checks what the launcher counts on
 │   └── templates.yml           ← builds templates/Dockerfile against baseline-reference
+├── aws/
+│   └── host.yaml               ← the production host as one CloudFormation stack; make aws-stack creates it
 ├── bin/
 │   └── deploy                  ← runbooks/deploy.md as one command: ship a tag, or roll back
 ├── caddy/                      ← the server's one proxy stack; deployed from here, copied by nobody
@@ -120,6 +136,7 @@ baseline-ops/
 ├── Makefile                    ← make install / make uninstall (Claude Code), and the machine targets listed under "Server setup that runs from here"
 ├── README.md                   ← you are here
 ├── runbooks/                   ← procedures, in the order you run them
+│   ├── aws.md                  ← put a production host on AWS; change it; tear it down
 │   ├── caddy.md                ← install the proxy; add or remove a site; upgrade it
 │   ├── claude-sandbox.md       ← run Claude Code in a sandbox that sees one directory and two skills, and reaches public HTTPS only
 │   ├── deploy.md               ← ship a tagged release; roll one back
@@ -128,12 +145,13 @@ baseline-ops/
 │   ├── rebuild.md              ← a new server from the newest backup, when the old one is lost
 │   └── restore.md              ← get the data back
 ├── servers/
+│   ├── aws.md                  ← the production host: what differs from vserver, and why
 │   ├── backup                  ← the server's own state and the apps' data as one tar.gz; make backup keeps it on the Mac
 │   ├── backup-pull             ← the Mac's half of make backup: FileVault check, encrypt, keep 7, ping
 │   ├── com.andygeiss.vserver-backup.plist ← the launchd job make backup-daily installs
 │   ├── conn-limits             ← per-address limits on :443; make conn-limits ships it
 │   ├── health-check            ← every five minutes, ping a dead man's switch; make health-check ships it, with its units
-│   ├── verify-host             ← the server checked against vserver.md; make verify-host runs it
+│   ├── verify-host             ← the server checked against vserver.md or aws.md; make verify-host runs it
 │   ├── vserver.md              ← the machine: what is installed, which accounts, which ports
 │   ├── wg-exit                 ← forwarding and NAT for the house's tunnel; make wg-exit ships it
 │   └── wg-house                ← a new key for the house's gateway; make wg-house runs it
@@ -172,11 +190,12 @@ manual. The weekly run is the one that earns its keep — `alpine:3.24` and
 `golang:1.27-alpine` are minor tags, so what they name changes under a template
 nobody edited.
 
-**`compose.yaml`, `caddy/`, and the shell scripts are checked, not run.**
-[`.github/workflows/checks.yml`](.github/workflows/checks.yml) runs
+**`compose.yaml`, `caddy/`, `aws/`, and the shell scripts are checked, not
+run.** [`.github/workflows/checks.yml`](.github/workflows/checks.yml) runs
 `docker compose config` on the two compose files and `caddy validate` on the
-Caddyfile, with one site per snippet. It also runs shellcheck on every
-`#!/bin/sh` file. The context each check invents, such as an image tag, an
+Caddyfile, with one site per snippet. It runs shellcheck on every `#!/bin/sh`
+file, and cfn-lint on the CloudFormation template, which needs no AWS
+account. The context each check invents, such as an image tag, an
 empty secret, or an example domain, is written inline in the workflow. Whether
 they work on the server is still a runbook's job:
 [runbooks/new-app.md](runbooks/new-app.md) and
@@ -208,13 +227,19 @@ holds", covers them by hand.
 
 ## What is deliberately not here
 
-- **No Kubernetes, Swarm, or Nomad.** One host, Compose, a person who decides
-  when to deploy. Anything more needs a written justification, and none is on
+- **No Kubernetes, Swarm, or Nomad.** One host per environment, Compose, a
+  person who decides when to deploy. Anything more needs a written justification, and none is on
   file.
 - **No image registry.** The server builds what it runs, from source that
   arrived over `scp`.
 - **No CD pipeline.** The gates prove the code is good; a person decides when it goes
   live. The one exception is a CLI tool, whose release *is* its distribution —
   that stays in the baseline.
-- **No secrets.** Every credential lives on the server, mode `0400`, and nowhere
-  else. This repository names the files; it never contains them.
+- **No secrets, and nothing account-specific.** Every credential lives on the
+  server, mode `0400`, and nowhere else. This repository names the files; it
+  never contains them. The AWS host's account, domain and key live in a
+  parameters file outside it, and the host itself holds no AWS key at all:
+  its role stands in for one.
+- **No Terraform, and no load balancer.** One CloudFormation template and the
+  AWS CLI make the AWS host, and Caddy terminates TLS there as on vserver
+  ([servers/aws.md](servers/aws.md), "What it is").

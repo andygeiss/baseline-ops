@@ -2,9 +2,11 @@
 
 **Last verified: 2026-12-02.** `make verify-host` passed.
 
-One small Linux VPS. It builds and runs every application, terminates TLS, and
-holds every secret. There is exactly one of these; when a second server exists,
-it gets its own document rather than a branch in this one.
+One small Linux VPS, for development. It builds and runs every application
+it serves, terminates TLS, and holds every secret. Production runs on AWS
+since 2026-12-05, on a host with a document of its own,
+[aws.md](aws.md), rather than a branch in this one; this one and the house
+network stay for development.
 
 ```sh
 ssh andygeiss@vserver 'docker compose ls'    # what is running, per application

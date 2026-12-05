@@ -208,5 +208,8 @@ vserver docker compose ls` answers the same question with nothing installed.
 ## Not in this plan
 
 These were left out on purpose, and the README's "What is deliberately not
-here" still holds: no second server, no orchestration, no CD, and no registry.
-Nothing above changes how an application is built or deployed.
+here" still holds: no orchestration, no CD, and no registry. Nothing above
+changes how an application is built or deployed. A second server came outside
+this plan on 2026-12-05: production on AWS, servers/aws.md. Its backups are
+Litestream and snapshots, so phase 2's Litestream boxes are settled there
+first, and the tag is 0.5.19.
