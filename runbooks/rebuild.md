@@ -233,6 +233,47 @@ make backup
 
 Then cancel the old server, if it still exists. Its disk holds every secret.
 
+## On AWS
+
+[The AWS host](../servers/aws.md) is rebuilt from its template, not from a
+VPS order, and its data comes back from S3 and the snapshots before the Mac.
+Two cases:
+
+**The host runs, but its disk is wrong** — a bad upgrade, a deleted
+directory. Put back yesterday's root volume in place. The instance keeps its
+id, its address and its role, so the stack, DNS and `~/.ssh/config` stay as
+they are:
+
+```sh
+aws ec2 describe-snapshots --owner-ids self --filters Name=tag:Backup,Values=<stack> \
+    --query 'reverse(sort_by(Snapshots,&StartTime))[].[SnapshotId,StartTime]' --output text
+aws ec2 create-replace-root-volume-task --instance-id <InstanceId> --snapshot-id <snapshot>
+```
+
+The instance restarts on the snapshot. Everything written since it was taken
+is gone, except what Litestream replicated: restore each such application from
+its replica afterwards, [restore.md](restore.md), "Restore for real".
+
+**The host is lost** — its zone, its volume, or the instance itself. Make a
+new stack under a new name, with the lost one's bucket in `ExistingBucket`,
+so the new role reads the replicas:
+
+1. [aws.md](aws.md), steps 1 to 9, with a new parameters file and
+   `ExistingBucket=<the lost stack's BucketName>`. The new instance has a new
+   id: put it in the `Host aws` block's `HostName` line, as `make
+   aws-ssh-config` prints it, and let ssh learn the new host key, which is
+   right — the old one died with the disk.
+2. The server's own files from the newest `make backup ROOT=root@aws`
+   archive, if there is one: steps 5 and 9 above, for `/opt` and the
+   certificates. Without one, write the site files again from the list of
+   names, and let Caddy ask for certificates.
+3. Each application: deploy its version, then [restore.md](restore.md),
+   "Restore for real", from its replica.
+4. [aws.md](aws.md), step 10: every A record names the new `PublicIp`.
+5. `make verify-host ROOT=root@aws KIND=aws`.
+6. The lost stack: [aws.md](aws.md), "Tear it down". Its bucket is the new
+   stack's now, so keep it; delete its snapshots.
+
 ## Rehearse it
 
 A rebuild nobody has run is a belief. Rehearse it on a throwaway VPS, without

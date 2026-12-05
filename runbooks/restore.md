@@ -24,7 +24,7 @@ Paste this service into the application's `compose.yaml`:
 
 ```yaml
   litestream:
-    image: litestream/litestream:0.5
+    image: litestream/litestream:0.5.19   # exact: VERSIONS.md says why
     command: replicate
     user: "10001:10001"         # same UID as the app, or it cannot read the database
     restart: unless-stopped
@@ -48,6 +48,44 @@ ssh andygeiss@vserver 'cd /opt/<app> && docker compose logs litestream | tail -2
 ```
 
 The log is the check: replication either started or said why it could not.
+
+### On AWS
+
+The sidecar writes to the stack's bucket, under its Litestream prefix, and
+`litestream.yml` names no credential: Litestream falls through to the AWS
+SDK's default chain, which finds the instance's role through IMDS
+([aws.md](../servers/aws.md), "The role, and why no key"). The sidecar runs on
+the project's default network, which reaches IMDS and S3; never put it on the
+application's `--internal` one.
+
+```yaml
+# /opt/<app>/litestream.yml on the AWS host. <bucket> is the stack's BucketName.
+snapshot:
+  retention: 24h                # at or below the application's deletion promise
+dbs:
+  - path: /var/lib/app/app.db
+    replica:
+      url: s3://<bucket>/litestream/<app>/app.db
+      region: eu-north-1
+```
+
+`litestream/` is the stack's `LitestreamPrefix`; the role can reach nothing
+else in the bucket. The file still goes in mode `0400`, owned by `10001`,
+though it holds no secret: every server-owned file in `/opt/<app>` follows one
+rule.
+
+**Three copies bound how long a deleted row survives** — Litestream's
+`snapshot.retention`, the bucket's old versions (`NoncurrentDays`) and the
+root volume's snapshots (`SnapshotRetain`). The owner set every backup copy on
+AWS to 7 days at most, on 2026-12-05. An application that promises deletion
+within some number of days MUST set all three at or below it
+([aws.md](../servers/aws.md), "How long deleted data survives").
+
+The rehearsal and the restore below run unchanged on the AWS host, with
+`andygeiss@aws`; `<replica-url>` is the `url` above. Rehearse once on the
+host before launch, and once more from another host, such as a throwaway
+instance from the same template with `ExistingBucket` set: only that proves
+the replica outlives the machine that wrote it.
 
 ## Rehearse the restore before launch
 

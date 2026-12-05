@@ -69,6 +69,25 @@ not enough, the next step is a second host, each with this same shape, and
 DNS (or a load balancer in front) choosing between them, never two proxies on
 one host. Before that: a bigger host.
 
+## On AWS
+
+The same stack, the same files, on [the AWS host](../servers/aws.md), with
+`andygeiss@aws`. Three things differ:
+
+- **Every network `compose.yaml` names must exist before `up`**, including one
+  for an application this host does not run: the file is shared, and Compose
+  refuses an external network that is missing.
+
+  ```sh
+  ssh andygeiss@aws 'docker network create web && docker network create relay && docker network create --internal www'
+  ```
+
+- **The `tunnel` and `house-only` snippets have nothing to reach.** No house
+  tunnel binds `docker0`, and no wg0 carries the house's address, so a
+  `house-only` site would answer `403` to everyone. Import `site` only.
+- **conn-limits guards `ens5`**, the interface EC2 gives the host
+  ([aws.md](../servers/aws.md), "Ports").
+
 ## Add a site
 
 Do this once per application, from [new-app.md](new-app.md). The A record MUST

@@ -142,6 +142,22 @@ ssh andygeiss@vserver 'cd /opt/<app> && docker compose stop app \
     && docker compose up -d --no-build --wait'
 ```
 
+## On AWS
+
+The same script, pointed at [the AWS host](../servers/aws.md):
+
+```sh
+DEPLOY_HOST=andygeiss@aws ~/workspace/baseline-ops/bin/deploy v1.2.3
+DEPLOY_HOST=andygeiss@aws ~/workspace/baseline-ops/bin/deploy --rollback v1.2.2
+```
+
+Its two ssh calls ride Session Manager, through the `Host aws` block
+([aws.md](../servers/aws.md), "Reaching it"), so the shell needs fresh AWS
+credentials first: `aws login`. When they have expired, ssh fails before
+anything is sent, and nothing changed. The build runs on the host as on
+vserver, and pulls its base images and Go modules over the host's own way
+out. By hand, the steps above work unchanged with `andygeiss@aws`.
+
 ## Moving off the shared `app:` name
 
 Once, for an application deployed before 2026-09-13. Until then the template

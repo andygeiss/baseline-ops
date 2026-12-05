@@ -123,6 +123,28 @@ ssh andygeiss@vserver 'cd /opt/<app> && docker compose ps' # app healthy
 ssh andygeiss@vserver 'docker network inspect <app> -f "{{range .Containers}}{{.Name}} {{end}}"'   # the proxy and this app, nothing else
 ```
 
+## On AWS
+
+The same steps, on [the AWS host](../servers/aws.md), with `andygeiss@aws` and
+`root@aws` for vserver's. Four things differ:
+
+- **Step 2:** the A record names the stack's `PublicIp`, the Elastic IP. No
+  AAAA: the host has no IPv6 address.
+- **Step 4:** an application that calls Bedrock needs no key file. The
+  instance's role holds the right, and the AWS SDK finds it through IMDS
+  ([aws.md](../servers/aws.md), "The role, and why no key"). Its region and
+  inference profile are settings true of this host, so they go in
+  `site.env`, such as `AWS_REGION=eu-north-1`.
+- **Step 5:** the sidecar writes to the stack's bucket, under its Litestream
+  prefix, with the role's credentials: [restore.md](restore.md), "On AWS".
+  Set its `snapshot.retention` at or below any deletion promise the
+  application makes.
+- **Step 6:** an application that calls Bedrock MUST NOT be on an
+  `--internal` network: IMDS and Bedrock are both outside the host. An
+  `--internal` one gets no role credentials at all, which is the point.
+
+Deploy with `DEPLOY_HOST=andygeiss@aws` ([deploy.md](deploy.md), "On AWS").
+
 ## What the shape rules out
 
 One proxy, one network per application that only the proxy shares, no public
