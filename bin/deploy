@@ -170,6 +170,10 @@ app=$(basename "$top")
 if [ "$mode" = deploy ]; then
 	git -C "$top" rev-parse -q --verify "refs/tags/$version" > /dev/null ||
 		die "no tag $version — tag the release first"
+	# Only a tag signed by a key git trusts (gpg.ssh.allowedSignersFile) ships:
+	# a tag someone else pushed is never built (AbiPeak audit 2026-12-06, SUP-6).
+	git -C "$top" verify-tag "$version" > /dev/null 2>&1 ||
+		die "tag $version is not signed by a trusted key — git tag -s $version -m $version"
 	git -C "$top" show "$version:compose.yaml" | grep -qx "name: $app" ||
 		die "compose.yaml at $version does not say name: $app"
 	commit=$(git -C "$top" rev-parse "$version^{commit}")

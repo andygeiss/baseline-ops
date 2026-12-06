@@ -15,7 +15,7 @@ name, which is also the Compose project name and the directory on the server.
 ## Deploy
 
 ```sh
-git tag v1.2.3 && git push origin main v1.2.3
+git tag -s v1.2.3 -m v1.2.3 && git push origin main v1.2.3
 ~/workspace/baseline-ops/bin/deploy v1.2.3
 ```
 
@@ -23,6 +23,8 @@ From the application's checkout; the working tree may be on any commit, since
 the script ships the tag, not the tree. It ends with `deploy: <app> runs
 v1.2.3`, or says what failed and what runs instead. What it does, in order:
 
+1. **Checks the tag's signature** against `gpg.ssh.allowedSignersFile`; an
+   unsigned tag, or one signed by a key not listed, is never shipped.
 1. **Clones the tag** into a temporary directory. `.git` travels, and nothing
    that was never committed does — no `.env`, no database, no
    `.claude/settings.local.json`.
