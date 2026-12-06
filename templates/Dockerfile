@@ -11,6 +11,13 @@
 # emulating the whole toolchain.
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 
+# The minor tag follows Go's patches, but an old image cached on a host
+# would build with whatever it holds. The floor is the baseline's Go pin,
+# 1.27.4, a security release: below it the build stops here. Move it with
+# that pin.
+RUN go version | grep -qE 'go1\.27\.([4-9]|[1-9][0-9])|go1\.(2[89]|[3-9][0-9])' || \
+    { go version; echo "Go is below the baseline's floor 1.27.4: docker compose build --pull"; exit 1; }
+
 # git is not a dependency of the code. The toolchain shells out to it to read
 # the VCS metadata that stamps info.Main.Version — and golang:alpine ships no
 # git. Without this line the build carries none, and the baseline's canonical
