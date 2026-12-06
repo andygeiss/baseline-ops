@@ -9,10 +9,14 @@
 *.db-wal
 *.db-shm
 
-# Local build output, packed sources, and secrets.
+# Local build output, packed sources, and secrets. secrets/ and site.env are
+# the server's (runbooks/new-app.md): a checkout that holds a copy of them
+# must never send it into an image.
 /bin/
 *.tar.gz
 .env
+/secrets/
+site.env
 
 # Editor and tooling noise.
 .DS_Store
