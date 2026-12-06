@@ -31,7 +31,10 @@ v1.2.3`, or says what failed and what runs instead. What it does, in order:
 3. **Extracts beside the tree, then swaps** `src.new` for `src`, keeping the
    old one as `src.old`. `compose.yaml` comes from the tag too.
 4. **Builds with `--pull`** while the old container still serves. A failed
-   build puts the old tree back and stops: nothing else changed.
+   build puts the old tree back and stops: nothing else changed. A good
+   build appends its provenance to `/opt/<app>/provenance.log`: the tag,
+   its commit, the image id, each base image by digest, the Go that
+   compiled it, the builder's host name, and the time (SLSA Build L1).
 5. **Snapshots the data volume**, cold: stops the app, tars the volume into
    `/opt/<app>/snapshots/<app>-<old version>-<time>.tgz`, keeps the five
    newest. The site is down for these seconds — the price of a copy the
