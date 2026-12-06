@@ -30,7 +30,11 @@
 # What a flood costs before Caddy can refuse it. read_header hangs up on a
 # client that opens a connection and then dribbles one header byte at a time.
 # idle frees a socket someone holds open for nothing, four and a half minutes
-# sooner than Caddy's own default does.
+# sooner than Caddy's own default does. read_body gives a whole body a minute:
+# a photo upload from a slow school network takes that long, and the relay
+# itself waits a minute for one (its ReadTimeout). Caddy sets it for every site
+# at once; a site that takes no large body loses little, since read_header
+# still ends a slow sender's request before any body.
 #
 # There is deliberately no `write` timeout. Caddy measures it over the whole
 # response, so any value short enough to help would cut a model off mid-answer.
@@ -41,7 +45,7 @@
 	servers {
 		timeouts {
 			read_header 5s
-			read_body 10s
+			read_body 60s
 			idle 30s
 		}
 		max_header_size 16KB
