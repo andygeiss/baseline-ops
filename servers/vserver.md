@@ -286,7 +286,12 @@ make backup ROOT=root@vserver.invalid
 Write down when you ran them, and what arrived, under "Last tested" below.
 Test them again after you change the service, the URL, or the script.
 
-**Last tested:** never.
+**Last tested:** 2026-12-06, drill 4 only: the failure email arrived the
+same minute (19:58), its body naming the unresolved host. The drill also
+showed that the Mac's backup and the server's health check pinged **one
+and the same check**, with a period of one day: the server's pings kept
+it up through two nights with no backup, and a dead server would alert
+only after a day. Each needs its own check, as above. Drills 1–3: never.
 
 `make verify-host` is the third kind of check: run by hand, it compares the
 machine with this document and changes nothing.
