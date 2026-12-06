@@ -26,6 +26,21 @@
 #     admin.example.com {
 #     	import house-only admin:8080
 #     }
+#
+# An API that no browser opens, such as relay.abi-peak.de, answers plain HTTP
+# with an error instead of Caddy's automatic redirect: a client that sent its
+# credentials in the clear learns it at once, and never retries them over a
+# redirect (OWASP ASVS 5.0 V4.1.2). A second block in the same site file
+# names the same host with http:// and imports `https-only`; Caddy then
+# makes no redirect for that host, and still answers Let's Encrypt there:
+#
+#     relay.example.com {
+#     	import site relay
+#     }
+#
+#     http://relay.example.com {
+#     	import https-only
+#     }
 
 # What a flood costs before Caddy can refuse it. read_header hangs up on a
 # client that opens a connection and then dribbles one header byte at a time.
@@ -55,6 +70,14 @@
 (site) {
 	encode zstd gzip
 	reverse_proxy {args[0]}:8080
+}
+
+# Plain HTTP to an API host: a 400 and a hang-up, never a redirect. See the
+# header above; a site a person opens in a browser keeps Caddy's redirect.
+(https-only) {
+	respond "Use https." 400 {
+		close
+	}
 }
 
 # A service the house carries in over ssh, published at its inference API and

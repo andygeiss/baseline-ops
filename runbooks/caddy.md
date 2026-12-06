@@ -115,6 +115,16 @@ let in. Neither can Apple's: Safari with iCloud Private Relay gets the `403`
 even on `KNOPPERS`, so turn off "Limit IP address tracking" for the
 `KNOPPERS` Wi-Fi on that device, or use another browser.
 
+An API no browser opens, such as `relay.abi-peak.de` and `relay-dev`, gets a
+second block in its site file: plain HTTP answers `400` and hangs up, never a
+redirect, so a client that sent a credential in the clear learns it at once
+(OWASP ASVS 5.0 V4.1.2). A page a person opens keeps Caddy's redirect.
+
+```sh
+ssh andygeiss@vserver "printf '\nhttp://relay.example.com {\n\timport https-only\n}\n' >> /opt/caddy/sites/relay.caddy"
+curl -sI http://relay.example.com | head -1     # 400, no Location
+```
+
 `validate` runs first so a typo never reaches the running proxy. `reload` swaps
 the configuration without dropping a connection; the other sites never notice.
 Check:
