@@ -53,6 +53,9 @@ provenance() {
 	image=$(docker image inspect --format '{{.Id}}' "$app:$version" 2> /dev/null || echo unknown)
 	bases="" go=unknown
 	for b in $(sed -n 's/^FROM \(--platform=[^ ]* \)\{0,1\}\([^ ]*\).*/\2/p' src/Dockerfile); do
+		# BuildKit keeps the bases it pulled out of the image store, so the
+		# store learns them here, to name them by digest.
+		docker pull -q "$b" > /dev/null 2>&1 || true
 		d=$(docker image inspect --format '{{index .RepoDigests 0}}' "$b" 2> /dev/null || echo "$b")
 		bases="$bases${bases:+,}$d"
 		case $b in golang:*)
