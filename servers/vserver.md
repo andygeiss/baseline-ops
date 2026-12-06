@@ -291,7 +291,10 @@ same minute (19:58), its body naming the unresolved host. The drill also
 showed that the Mac's backup and the server's health check pinged **one
 and the same check**, with a period of one day: the server's pings kept
 it up through two nights with no backup, and a dead server would alert
-only after a day. Each needs its own check, as above. Drills 1–3: never.
+only after a day. Split the same evening: the server keeps its URL on a
+check of 5 minutes with 10 minutes' grace, and the backup pings its own
+check, "vserver backup", of 1 day with 6 hours' grace (a Mac that wakes
+late catches up before it alerts). Drills 1–3: never.
 
 `make verify-host` is the third kind of check: run by hand, it compares the
 machine with this document and changes nothing.
