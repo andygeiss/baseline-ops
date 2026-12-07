@@ -283,6 +283,10 @@ ssh root@vserver 'systemctl start health-check.timer'         # after the alert
 make backup ROOT=root@vserver.invalid
 ```
 
+Run them one at a time, each only after the check is up again: Healthchecks
+mails on a change of state, so a failure sent to a check already down mails
+nothing. A passing `systemctl start health-check.service` brings it up.
+
 Write down when you ran them, and what arrived, under "Last tested" below.
 Test them again after you change the service, the URL, or the script.
 
@@ -294,7 +298,18 @@ it up through two nights with no backup, and a dead server would alert
 only after a day. Split the same evening: the server keeps its URL on a
 check of 5 minutes with 10 minutes' grace, and the backup pings its own
 check, "vserver backup", of 1 day with 6 hours' grace (a Mac that wakes
-late catches up before it alerts). Drills 1–3: never.
+late catches up before it alerts).
+
+**Last tested:** 2026-12-07, drills 1–3, each run started by hand
+(`systemctl start health-check.service`) rather than waiting for the timer.
+1: caddy stopped at 10:26:44 and started three seconds later; the email
+arrived at 10:26, its body "caddy: caddy exited". 2: the failure at 10:28:27,
+"/ is 82% full", mailed at 10:28; the file removed and a passing run a second
+later mailed "UP". 3: the timer stopped at 10:28:34, the last ping 10:28:28;
+"success signal did not arrive on time, grace time passed" arrived at 10:43,
+period and grace to the minute, and "UP" at 10:48 when the timer came back. A
+first run of drill 2 at 10:27, 21 seconds after drill 1 with no passing run
+between, mailed nothing: hence the rule above.
 
 `make verify-host` is the third kind of check: run by hand, it compares the
 machine with this document and changes nothing.

@@ -17,11 +17,11 @@ phase 3's "Done when".
 **Status, 2026-12-07.** The nightly backup is encrypted: the certificate was
 made on 2026-12-06, its first `.tgz.cms` opened the same day, and the plain
 archives were deleted. The nightly job wrote one at 02:30 on 2026-12-07. Its
-check is its own since 2026-12-06 (drill 4). Next, in order:
+check is its own since 2026-12-06 (drill 4). Phase 1's "Done when" ran on
+2026-12-07: drills 1–3 each mailed an alert, the silent one after its period
+and grace (servers/vserver.md, "Last tested"). Next, in order:
 
-1. Run phase 1's "Done when": three outages, three alerts. The commands are
-   in servers/vserver.md, "Test that it alerts", with a fourth for the backup.
-2. Run each other phase's "Done when". A phase is done only after that.
+1. Run each other phase's "Done when". A phase is done only after that.
 
 Each phase below can be shipped on its own and ends in something you can check.
 They are in order of what a lost server would cost you. Delete this file when
@@ -76,7 +76,8 @@ silences the alerts too. Recommendation: a hosted service for both, because the
 whole point is that it lives on neither of your two places.
 
 **Done when:** stopping caddy, filling a scratch file past 80 %, and stopping
-the timer each raise an alert within ten minutes. Write down what you ran.
+the timer each raise an alert: the first two within ten minutes, the silence
+after the check's period and grace. Write down what you ran.
 
 ## 2. Make the data survive the server
 
