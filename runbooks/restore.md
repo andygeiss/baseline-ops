@@ -193,8 +193,16 @@ Make the pair once:
 mkdir -p ~/.config/vserver-backup && cd "$(mktemp -d)" && umask 077 \
 	&& /usr/bin/openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj /CN=vserver-backup \
 		-keyout backup-key.pem -out ~/.config/vserver-backup/recipient.pem
-# put backup-key.pem into the password manager, then: rm -P backup-key.pem
+# put backup-key.pem into the password manager, read it back into a file, and
+# compare the public halves before you delete anything:
+cmp <(/usr/bin/openssl pkey -in backup-key.pem -pubout) \
+	<(/usr/bin/openssl pkey -in key-read-back.pem -pubout) && rm -P backup-key.pem key-read-back.pem
 ```
+
+A store that cuts long text keeps a key that opens nothing: on 2026-12-06,
+Apple Passwords kept 239 bytes of the PEM. If `cmp` fails, the store cannot
+hold the key; use one that keeps the whole text, such as a locked note, and
+compare again.
 
 The archive is plain on the Mac's disk only for the seconds it takes to check
 and encrypt it, in a file only you can read, and removed whatever happens. So

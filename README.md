@@ -91,12 +91,11 @@ counted, so a new one cannot make the list wrong:
   it matches its document — same document, "How you find out".
 - `backup` reads the server, the applications' data included, but keeps what
   it reads on the Mac you work on, for a week. That copy is the backup; nothing in the
-  cloud holds one. **Encryption is pending**: the archives are encrypted, and
-  their directory kept out of Time Machine, only once the open box in
-  [PLAN.md](PLAN.md), "2. Make the data survive the server", is done — the
-  certificate made and `make backup-daily` run again. Until then the Mac's
-  nightly job is the copy from before encryption, and it keeps plain `.tgz`
-  archives. [runbooks/restore.md](runbooks/restore.md), "Get the
+  cloud holds one. The archives leave every `/opt/<app>/secrets` out, are
+  encrypted to a certificate whose key is never on the Mac, and their
+  directory is kept out of Time Machine; the nightly job has written
+  `.tgz.cms` archives since 2026-12-06.
+  [runbooks/restore.md](runbooks/restore.md), "Get the
   server's own state back" and "Get an application's data back", is the way
   back. `backup-daily` runs it every night from launchd, from a copy
   rather than this checkout, for the same reason `claude-sandbox` copies.

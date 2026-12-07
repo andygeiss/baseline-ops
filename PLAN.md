@@ -12,14 +12,16 @@ passes on them, shellcheck included. `make backup` ran on the Mac on
 written to `/etc/health-check.url` on vserver on 2026-10-31, and Portainer came
 off it the same day. `make health-check` ran on vserver on 2026-10-31, and its
 timer pings. `make verify-host` passed there the same day, the first half of
-phase 3's "Done when". Next, in order:
+phase 3's "Done when".
+
+**Status, 2026-12-07.** The nightly backup is encrypted: the certificate was
+made on 2026-12-06, its first `.tgz.cms` opened the same day, and the plain
+archives were deleted. The nightly job wrote one at 02:30 on 2026-12-07. Its
+check is its own since 2026-12-06 (drill 4). Next, in order:
 
 1. Run phase 1's "Done when": three outages, three alerts. The commands are
    in servers/vserver.md, "Test that it alerts", with a fourth for the backup.
-2. Make the backup's check, write its URL on the Mac, and run `make
-   backup-daily` (runbooks/restore.md, "Every night, and the alert when it
-   stops").
-3. Run each other phase's "Done when". A phase is done only after that.
+2. Run each other phase's "Done when". A phase is done only after that.
 
 Each phase below can be shipped on its own and ends in something you can check.
 They are in order of what a lost server would cost you. Delete this file when
@@ -50,11 +52,11 @@ else. There are two kinds of signal:
 
 Checks for the timer to run, each one pinging only on success:
 
-- [ ] disk: root filesystem and `/var/lib/docker` below 80 %
-- [ ] every application container `healthy` (`docker compose ps` per `/opt/*`)
-- [ ] the server's own stack running: caddy
-- [ ] the iptables rules from `conn-limits` and `wg-exit` present
-- [ ] `/var/run/reboot-required` older than two days, which means the
+- [x] disk: root filesystem and `/var/lib/docker` below 80 %
+- [x] every application container `healthy` (`docker compose ps` per `/opt/*`)
+- [x] the server's own stack running: caddy
+- [x] the iptables rules from `conn-limits` and `wg-exit` present
+- [x] `/var/run/reboot-required` older than two days, which means the
       automatic reboot is not happening
 
 Deliverables:
@@ -110,9 +112,9 @@ Two separate things are at risk.
       `make backup` runs it on the Mac, over ssh, and keeps the newest 7 in
       `~/Backups/vserver`. No cloud storage, no timer, nothing installed on
       the server: the Mac holds the backup, and you run it as often as you like
-- [ ] FileVault on the Mac, and on Time Machine's disk: the archive holds every
-      secret, unencrypted. `make backup` now refuses without FileVault; Time
-      Machine's "Encrypt backups" is still checked by hand
+- [x] FileVault on the Mac: on, and `make backup` refuses without it. Time
+      Machine's disk no longer matters: the archives are encrypted and their
+      directory is excluded (see the 2026-12-04 box)
 - [x] `make backup-daily`: the same backup every night from launchd, from a
       copy the sandbox cannot edit, pinging a check of its own
 - [x] 2026-12-04, for AbiPeak's legal decision 0.4 (its owner's word, „do as
@@ -121,10 +123,13 @@ Two separate things are at risk.
       (`openssl cms`, as macOS ships it), keeps 7, not 30, and its directory
       is out of Time Machine (`tmutil addexclusion` in `make backup-daily`).
       Time Machine's "Encrypt backups" no longer guards it
-- [ ] The certificate made, its key in the password manager, `make
+- [x] The certificate made, its key in the password manager, `make
       backup-daily` run again, and the first `.tgz.cms` opened once
-      (runbooks/restore.md, "Encrypted" and "Rehearse it")
-- [ ] Install it on the Mac, and see the first nightly ping arrive
+      (runbooks/restore.md, "Encrypted" and "Rehearse it"): 2026-12-06, the
+      key in a locked note, because Apple Passwords cut it short
+- [x] Install it on the Mac: 2026-12-02, encrypted since 2026-12-06
+- [ ] See a nightly ping arrive on the backup's own check, "vserver backup",
+      split from the server's on 2026-12-06
 - [x] `runbooks/restore.md`, "Get the server's own state back", rehearsed once
       into a scratch directory
 
